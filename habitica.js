@@ -2,6 +2,9 @@
 
 const axios = require("axios");
 
+// Fail requests that get no response instead of hanging the sync forever.
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 module.exports = class Habitica {
@@ -18,7 +21,11 @@ module.exports = class Habitica {
       ["x-client"]: `${apiUser}-sync-todoist-to-habitica`,
     };
     const baseURL = "https://habitica.com/api/v3/";
-    const newAxios = axios.create({ headers, baseURL });
+    const newAxios = axios.create({
+      headers,
+      baseURL,
+      timeout: REQUEST_TIMEOUT_MS,
+    });
     return new Habitica(newAxios, logger);
   }
 

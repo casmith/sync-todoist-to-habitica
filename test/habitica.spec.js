@@ -149,3 +149,11 @@ describe("habitica", function () {
     });
   });
 });
+
+describe("Habitica.from()", function () {
+  it("sets a request timeout so a sync can't hang forever", function () {
+    const Habitica = require("../habitica");
+    const habitica = Habitica.from("user", "key", console);
+    expect(habitica.axios.defaults.timeout).to.equal(60 * 1000);
+  });
+});

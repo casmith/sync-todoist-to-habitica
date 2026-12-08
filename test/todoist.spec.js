@@ -1,17 +1,15 @@
 "use strict";
 
 const expect = require("chai").expect;
-const LoggerStub = require("./loggerStub");
+const LoggerStub = require("./support/loggerStub");
 const axios = require("axios");
 const MockAdapter = require("axios-mock-adapter");
 
 describe("todoist", function () {
   beforeEach(function () {
-    console.log("beforeEach");
     const Todoist = require("../todoist");
     this.axios = new MockAdapter(axios);
     this.todoist = new Todoist(this.axios.axiosInstance);
-    const config = require("../config");
   });
 
   describe("createTask()", function () {

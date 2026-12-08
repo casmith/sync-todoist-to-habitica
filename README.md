@@ -24,6 +24,13 @@ $ node index.js
 
 That's it! You can configure it to run on a schedule with something like crontab.
 
+## Logging
+
+Logs are written to stdout and to `sync.log` in the config directory
+(`CONFIG_DIR`, default: the current directory). The log file is rotated at 5 MB,
+keeping 3 files. Set `LOG_FILE` to write the log file somewhere else, or
+`LOG_FILE=off` to log to stdout only (useful in containers).
+
 ## Orphaned task handling
 
 Habitica tasks created by this sync may become "orphaned" if their corresponding

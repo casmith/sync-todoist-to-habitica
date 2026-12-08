@@ -1,10 +1,11 @@
 "use strict";
 
 const expect = require("chai").expect;
-const LoggerStub = require("./loggerStub");
+const LoggerStub = require("./support/loggerStub");
 const sinon = require("sinon");
 const { v4: uuidv4 } = require("uuid");
 const moment = require("moment");
+const makeTestConfig = require("./support/config");
 
 class FakeHabitica {
   constructor() {
@@ -93,8 +94,8 @@ describe("sync", function () {
     this.logger = new LoggerStub();
     this.habitica = new FakeHabitica();
     const Sync = require("../sync");
-    const config = require("../config");
-    const todoist = new Todoist(config.todoist.token, this.logger);
+    const config = makeTestConfig();
+    const todoist = new Todoist(null, this.logger);
     this.todoist = {
       listProjects() {},
       listTasks() {},

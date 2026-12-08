@@ -45,7 +45,6 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - run: cp config.json.example config.json
       - run: npm ci
       - run: npm test
       - uses: codecov/codecov-action@v2

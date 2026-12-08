@@ -5,7 +5,12 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LoggerStub = require("./support/loggerStub");
-const { resolveConfigDir, loadConfig } = require("../config");
+const {
+  resolveConfigDir,
+  loadConfig,
+  resolveMode,
+  loadDaemonOptions,
+} = require("../config");
 
 const ENV_CREDENTIALS = {
   HABITICA_API_USER: "env-user",
@@ -119,5 +124,106 @@ describe("config", function () {
       });
       expect(config.habiticaOrphanAction).to.equal("log");
     });
+  });
+});
+
+describe("resolveMode()", function () {
+  it("defaults to one-shot mode", function () {
+    expect(resolveMode(["node", "index.js"], {})).to.equal("once");
+  });
+
+  it("selects daemon mode with --daemon", function () {
+    expect(resolveMode(["node", "index.js", "--daemon"], {})).to.equal(
+      "daemon",
+    );
+  });
+
+  it("selects daemon mode with MODE=daemon", function () {
+    expect(resolveMode([], { MODE: "daemon" })).to.equal("daemon");
+    expect(resolveMode([], { MODE: "DAEMON" })).to.equal("daemon");
+  });
+
+  it("rejects unknown modes", function () {
+    expect(() => resolveMode([], { MODE: "server" })).to.throw(
+      /Invalid MODE "server"/,
+    );
+  });
+});
+
+describe("loadDaemonOptions()", function () {
+  const TOKEN = "a".repeat(32);
+
+  it("refuses to start without a trigger token", function () {
+    expect(() => loadDaemonOptions({})).to.throw(
+      /SYNC_TRIGGER_TOKEN is required/,
+    );
+  });
+
+  it("refuses a short trigger token", function () {
+    expect(() =>
+      loadDaemonOptions({ SYNC_TRIGGER_TOKEN: "a".repeat(31) }),
+    ).to.throw(/at least 32 characters/);
+  });
+
+  it("applies defaults", function () {
+    expect(loadDaemonOptions({ SYNC_TRIGGER_TOKEN: TOKEN })).to.deep.equal({
+      port: 8080,
+      triggerToken: TOKEN,
+      todoistClientSecret: null,
+      syncIntervalMs: 0,
+      syncOnStart: true,
+    });
+  });
+
+  it("reads all settings", function () {
+    expect(
+      loadDaemonOptions({
+        SYNC_TRIGGER_TOKEN: TOKEN,
+        PORT: "3000",
+        TODOIST_CLIENT_SECRET: "secret",
+        SYNC_INTERVAL_MINUTES: "15",
+        SYNC_ON_START: "false",
+      }),
+    ).to.deep.equal({
+      port: 3000,
+      triggerToken: TOKEN,
+      todoistClientSecret: "secret",
+      syncIntervalMs: 15 * 60 * 1000,
+      syncOnStart: false,
+    });
+  });
+
+  it("accepts fractional interval minutes", function () {
+    expect(
+      loadDaemonOptions({
+        SYNC_TRIGGER_TOKEN: TOKEN,
+        SYNC_INTERVAL_MINUTES: "0.5",
+      }).syncIntervalMs,
+    ).to.equal(30 * 1000);
+  });
+
+  ["0", "-5", "abc"].forEach((value) => {
+    it(`rejects SYNC_INTERVAL_MINUTES=${value}`, function () {
+      expect(() =>
+        loadDaemonOptions({
+          SYNC_TRIGGER_TOKEN: TOKEN,
+          SYNC_INTERVAL_MINUTES: value,
+        }),
+      ).to.throw(/Invalid SYNC_INTERVAL_MINUTES/);
+    });
+  });
+
+  ["0", "70000", "http"].forEach((value) => {
+    it(`rejects PORT=${value}`, function () {
+      expect(() =>
+        loadDaemonOptions({ SYNC_TRIGGER_TOKEN: TOKEN, PORT: value }),
+      ).to.throw(/Invalid PORT/);
+    });
+  });
+
+  it("rejects an invalid SYNC_ON_START", function () {
+    expect(() =>
+      loadDaemonOptions({ SYNC_TRIGGER_TOKEN: TOKEN, SYNC_ON_START: "maybe" }),
+    ).to.throw(/Invalid SYNC_ON_START/);
   });
 });

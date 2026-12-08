@@ -83,4 +83,84 @@ const loadConfig = (configDir, logger, env = process.env) => {
   return config;
 };
 
-module.exports = { resolveConfigDir, loadConfig };
+const MODES = ["once", "daemon"];
+
+/**
+ * Returns "daemon" when started with --daemon or MODE=daemon, otherwise
+ * "once" (the default one-shot sync).
+ */
+const resolveMode = (argv = process.argv, env = process.env) => {
+  if (argv.includes("--daemon")) {
+    return "daemon";
+  }
+  const mode = (env.MODE || "once").toLowerCase();
+  if (!MODES.includes(mode)) {
+    throw new Error(
+      `Invalid MODE "${env.MODE}": expected one of ${MODES.join(", ")}`,
+    );
+  }
+  return mode;
+};
+
+const MIN_TRIGGER_TOKEN_LENGTH = 32;
+
+const parseBoolean = (name, value, defaultValue) => {
+  if (value === undefined || value === "") {
+    return defaultValue;
+  }
+  const normalized = value.toLowerCase();
+  if (["true", "1", "yes"].includes(normalized)) return true;
+  if (["false", "0", "no"].includes(normalized)) return false;
+  throw new Error(`Invalid ${name} "${value}": expected true or false`);
+};
+
+/**
+ * Loads daemon-mode settings from environment variables. Throws if they are
+ * invalid; in particular, daemon mode never starts without a trigger token.
+ */
+const loadDaemonOptions = (env = process.env) => {
+  const triggerToken = env.SYNC_TRIGGER_TOKEN;
+  if (!triggerToken) {
+    throw new Error(
+      "SYNC_TRIGGER_TOKEN is required in daemon mode " +
+        "(generate one with: openssl rand -hex 32)",
+    );
+  }
+  if (triggerToken.length < MIN_TRIGGER_TOKEN_LENGTH) {
+    throw new Error(
+      `SYNC_TRIGGER_TOKEN must be at least ${MIN_TRIGGER_TOKEN_LENGTH} characters`,
+    );
+  }
+
+  const port = Number(env.PORT || 8080);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid PORT "${env.PORT}"`);
+  }
+
+  let syncIntervalMs = 0;
+  if (env.SYNC_INTERVAL_MINUTES) {
+    const minutes = Number(env.SYNC_INTERVAL_MINUTES);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      throw new Error(
+        `Invalid SYNC_INTERVAL_MINUTES "${env.SYNC_INTERVAL_MINUTES}": expected a positive number`,
+      );
+    }
+    syncIntervalMs = Math.round(minutes * 60 * 1000);
+  }
+
+  return {
+    port,
+    triggerToken,
+    todoistClientSecret: env.TODOIST_CLIENT_SECRET || null,
+    syncIntervalMs,
+    syncOnStart: parseBoolean("SYNC_ON_START", env.SYNC_ON_START, true),
+  };
+};
+
+module.exports = {
+  resolveConfigDir,
+  loadConfig,
+  resolveMode,
+  loadDaemonOptions,
+  MIN_TRIGGER_TOKEN_LENGTH,
+};

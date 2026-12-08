@@ -270,3 +270,11 @@ describe("todoist", function () {
     });
   });
 });
+
+describe("Todoist.from()", function () {
+  it("sets a request timeout so a sync can't hang forever", function () {
+    const Todoist = require("../todoist");
+    const todoist = Todoist.from("token", new LoggerStub());
+    expect(todoist.axios.defaults.timeout).to.equal(60 * 1000);
+  });
+});

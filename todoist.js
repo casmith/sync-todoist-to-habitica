@@ -3,6 +3,9 @@
 const baseUrl = "https://api.todoist.com/api/v1";
 const axios = require("axios");
 
+// Fail requests that get no response instead of hanging the sync forever.
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+
 const REPEAT_WEEKDAYS = {
   su: false,
   m: true,
@@ -37,7 +40,10 @@ module.exports = class Todoist {
       Authorization: "Bearer " + apiToken,
     };
     const baseURL = "https://api.todoist.com";
-    return new Todoist(axios.create({ baseURL: baseUrl, headers }), logger);
+    return new Todoist(
+      axios.create({ baseURL: baseUrl, headers, timeout: REQUEST_TIMEOUT_MS }),
+      logger,
+    );
   }
 
   createTask(item) {

@@ -2,6 +2,7 @@
 
 const moment = require("moment"),
   jsonFile = require("jsonfile");
+const { isTodoistAlias } = require("./aliases");
 
 // Pre-base32 Todoist task IDs were short numeric strings (~10 digits). Newer
 // IDs are base32 (mixed case + digits). Habitica tasks created before the
@@ -68,7 +69,9 @@ module.exports = class Sync {
     }
 
     const aliasedTodoistIds = new Set(
-      habiticaTasks.filter((h) => h && h.alias).map((h) => String(h.alias)),
+      habiticaTasks
+        .filter((h) => h && isTodoistAlias(h.alias))
+        .map((h) => String(h.alias)),
     );
 
     let migrated = 0;
@@ -119,7 +122,9 @@ module.exports = class Sync {
     );
     const orphans = [];
     for (const task of config.habiticaTasks || []) {
-      if (!task || !task.alias) continue;
+      // Only tasks this sync created can be orphans. Tasks from other sources
+      // (e.g. OpenTodo) or with hand-set aliases are none of its business.
+      if (!task || !isTodoistAlias(task.alias)) continue;
       const alias = String(task.alias);
       if (LEGACY_TODOIST_ID.test(alias)) {
         // Migration runs first; if a legacy alias is still here, no unique
@@ -325,6 +330,7 @@ module.exports = class Sync {
         this.config.habiticaTasks.forEach((t) => {
           const checklistPrefix = `[${item.id}]`;
           const found =
+            isTodoistAlias(t.alias) &&
             t.checklist &&
             t.checklist.find((li) => li.text.includes(checklistPrefix));
           if (found) {

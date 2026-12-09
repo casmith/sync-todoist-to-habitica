@@ -1,0 +1,534 @@
+"use strict";
+
+const expect = require("chai").expect;
+const sinon = require("sinon");
+const LoggerStub = require("./support/loggerStub");
+const OpenTodoSync = require("../opentodoSync");
+
+const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
+const HOUR = 60 * 60 * 1000;
+
+// In-memory Habitica that behaves like the real API where it matters here:
+// aliases are unique across all tasks (completed todos keep theirs), and
+// listing todos returns only incomplete ones.
+class FakeHabitica {
+  constructor() {
+    this.todos = [];
+    this.dailies = [];
+    this.habits = [];
+    this.nextId = 1;
+  }
+  _find(idOrAlias) {
+    return [...this.todos, ...this.dailies, ...this.habits].find(
+      (t) => t._id === idOrAlias || t.alias === idOrAlias,
+    );
+  }
+  addTodo(fields) {
+    const todo = { _id: `h${this.nextId++}`, completed: false, ...fields };
+    this.todos.push(todo);
+    return todo;
+  }
+  async listTasks(type = "todos") {
+    if (type === "habits") return this.habits;
+    return this.todos.filter((t) => !t.completed);
+  }
+  async listDailies() {
+    return this.dailies;
+  }
+  async createTask(task) {
+    if (task.alias && this._find(task.alias)) {
+      throw new Error("alias already used");
+    }
+    return { data: this.addTodo(task) };
+  }
+  async getTask(idOrAlias) {
+    const task = this._find(idOrAlias);
+    if (!task) throw Object.assign(new Error("not found"), { statusCode: 404 });
+    return { data: task };
+  }
+  async updateTask(task) {
+    const existing = this._find(task.alias);
+    if (!existing) throw new Error(`no task ${task.alias}`);
+    Object.assign(existing, task);
+  }
+  async updateTaskAlias(id, alias) {
+    this._find(id).alias = alias;
+  }
+  async deleteTask(id) {
+    this.todos = this.todos.filter((t) => t._id !== id && t.alias !== id);
+  }
+  async scoreTask(idOrAlias, direction = "up") {
+    const task = this._find(idOrAlias);
+    if (!task) throw new Error(`no task ${idOrAlias}`);
+    task.scores = [...(task.scores || []), direction];
+    if (task.type !== "daily") task.completed = direction === "up";
+  }
+}
+
+class FakeOpenTodo {
+  constructor() {
+    this.tasks = [];
+    this.projects = [];
+    this.completionQueries = [];
+  }
+  async listTasks({ completedAfter } = {}) {
+    if (completedAfter === undefined) return this.tasks;
+    this.completionQueries.push(completedAfter);
+    return this.tasks.filter(
+      (t) => t.completed_at && t.completed_at >= completedAfter,
+    );
+  }
+  async listProjects() {
+    return this.projects;
+  }
+  async getTask(id) {
+    return this.tasks.find((t) => t.id === id) || null;
+  }
+}
+
+const task = (id, fields = {}) => ({
+  id,
+  title: `Task ${id}`,
+  priority: 4,
+  due: null,
+  project_id: null,
+  parent_id: null,
+  recurrence: null,
+  completed_at: null,
+  deleted_at: null,
+  origin: null,
+  ...fields,
+});
+
+describe("OpenTodoSync", function () {
+  beforeEach(function () {
+    this.habitica = new FakeHabitica();
+    this.openTodo = new FakeOpenTodo();
+    this.logger = new LoggerStub();
+    this.now = NOW;
+    this.makeSync = (options = {}) =>
+      new OpenTodoSync(this.openTodo, this.habitica, this.logger, {
+        now: () => this.now,
+        ...options,
+      });
+    this.run = (state, options) => this.makeSync(options).sync(state);
+    this.todo = (alias) => this.habitica.todos.find((t) => t.alias === alias);
+  });
+
+  describe("open tasks", function () {
+    it("creates a Habitica todo for each open task", async function () {
+      this.openTodo.tasks.push(
+        task("a", {
+          title: "  Write report ",
+          priority: 1,
+          due: { date: "2026-12-12" },
+        }),
+        task("b"),
+      );
+      const { summary } = await this.run();
+      expect(this.todo("ot-a")).to.include({
+        type: "todo",
+        text: "Write report",
+        priority: 2,
+        date: "2026-12-12",
+      });
+      expect(this.todo("ot-b")).to.include({ text: "Task b", priority: 0.1 });
+      expect(this.todo("ot-b")).to.not.have.property("date");
+      expect(summary.created).to.equal(2);
+    });
+
+    it("maps every priority", async function () {
+      [1, 2, 3, 4].forEach((p) =>
+        this.openTodo.tasks.push(task(`p${p}`, { priority: p })),
+      );
+      await this.run();
+      expect(
+        [1, 2, 3, 4].map((p) => this.todo(`ot-p${p}`).priority),
+      ).to.deep.equal([2, 1.5, 1, 0.1]);
+    });
+
+    it("skips tasks that aren't plain todos", async function () {
+      this.openTodo.projects.push(
+        { id: "gone", name: "Old", deleted_at: NOW - HOUR },
+        { id: "someday", name: "Someday", deleted_at: null },
+      );
+      this.openTodo.tasks.push(
+        task("sample", { sample: true }),
+        task("habit", { habit: true }),
+        task("subtask", { parent_id: "x" }),
+        task("recurring", { recurrence: "every day" }),
+        task("occurrence", { series_id: "recurring" }),
+        task("completed", { completed_at: NOW - HOUR }),
+        task("deleted", { deleted_at: NOW - HOUR }),
+        task("in-deleted-project", { project_id: "gone" }),
+        task("ignored", { project_id: "someday" }),
+      );
+      await this.run({}, { ignoreProjects: ["Someday"] });
+      expect(this.habitica.todos).to.be.empty;
+    });
+
+    it("warns about ignored projects that don't exist", async function () {
+      await this.run({}, { ignoreProjects: ["Nope"] });
+      expect(this.logger.warns.some((m) => m.includes("Nope"))).to.be.true;
+    });
+
+    it("updates a todo when the task changes", async function () {
+      this.habitica.addTodo({
+        alias: "ot-a",
+        text: "Old title",
+        priority: 0.1,
+        date: "2026-12-10T00:00:00.000Z",
+      });
+      this.openTodo.tasks.push(
+        task("a", {
+          title: "New title",
+          priority: 1,
+          due: { date: "2026-12-11" },
+        }),
+      );
+      const { summary } = await this.run();
+      expect(this.todo("ot-a")).to.include({
+        text: "New title",
+        priority: 2,
+        date: "2026-12-11",
+      });
+      expect(summary.updated).to.equal(1);
+    });
+
+    it("clears the due date when it was removed", async function () {
+      this.habitica.addTodo({
+        alias: "ot-a",
+        text: "Task a",
+        priority: 0.1,
+        date: "2026-12-10T00:00:00.000Z",
+      });
+      this.openTodo.tasks.push(task("a"));
+      await this.run();
+      expect(this.todo("ot-a").date).to.be.null;
+    });
+
+    it("leaves an unchanged todo alone", async function () {
+      this.habitica.addTodo({
+        alias: "ot-a",
+        text: "Task a",
+        priority: 0.1,
+        date: "2026-12-10T00:00:00.000Z",
+      });
+      this.openTodo.tasks.push(task("a", { due: { date: "2026-12-10" } }));
+      sinon.spy(this.habitica, "updateTask");
+      const { summary } = await this.run();
+      expect(this.habitica.updateTask.called).to.be.false;
+      expect(summary.updated).to.equal(0);
+    });
+
+    it("reopens a completed todo when its task was reopened", async function () {
+      this.habitica.addTodo({
+        alias: "ot-a",
+        text: "Task a",
+        priority: 0.1,
+        completed: true,
+      });
+      this.openTodo.tasks.push(task("a"));
+      const { summary } = await this.run();
+      expect(this.todo("ot-a").completed).to.be.false;
+      expect(this.todo("ot-a").scores).to.deep.equal(["down"]);
+      expect(this.habitica.todos).to.have.length(1);
+      expect(summary.reopened).to.equal(1);
+    });
+
+    it("keeps going when one change fails", async function () {
+      this.openTodo.tasks.push(task("a"), task("b"));
+      const createTask = this.habitica.createTask.bind(this.habitica);
+      sinon.stub(this.habitica, "createTask").callsFake(async (t) => {
+        if (t.alias === "ot-a") throw new Error("boom");
+        return createTask(t);
+      });
+      const { summary } = await this.run();
+      expect(this.todo("ot-b")).to.exist;
+      expect(summary).to.include({ created: 1, failed: 1 });
+      expect(this.logger.errors.some((m) => m.includes("Task a"))).to.be.true;
+    });
+  });
+
+  describe("tasks that are no longer open", function () {
+    beforeEach(function () {
+      this.habitica.addTodo({ alias: "ot-a", text: "Task a", priority: 0.1 });
+    });
+
+    it("scores the todo when the task is completed", async function () {
+      this.openTodo.tasks.push(task("a", { completed_at: NOW - HOUR }));
+      const { summary, state } = await this.run();
+      expect(this.todo("ot-a").scores).to.deep.equal(["up"]);
+      expect(summary.scored).to.equal(1);
+      expect(state.scoredCompletions).to.deep.equal([`a:${NOW - HOUR}`]);
+    });
+
+    it("deletes the todo when the task is deleted", async function () {
+      this.openTodo.tasks.push(task("a", { deleted_at: NOW - HOUR }));
+      const { summary } = await this.run();
+      expect(this.todo("ot-a")).to.be.undefined;
+      expect(summary.deleted).to.equal(1);
+    });
+
+    it("deletes the todo when the task's project is deleted", async function () {
+      this.openTodo.projects.push({ id: "p", name: "P", deleted_at: NOW });
+      this.openTodo.tasks.push(task("a", { project_id: "p" }));
+      await this.run();
+      expect(this.todo("ot-a")).to.be.undefined;
+    });
+
+    it("looks up tasks missing from the list, and deletes purged ones", async function () {
+      sinon.spy(this.openTodo, "getTask");
+      await this.run();
+      expect(this.openTodo.getTask.calledOnceWith("a")).to.be.true;
+      expect(this.todo("ot-a")).to.be.undefined;
+    });
+
+    it("leaves the todo alone when the task is open but no longer a plain todo", async function () {
+      this.openTodo.tasks.push(task("a", { parent_id: "b" }));
+      await this.run();
+      expect(this.todo("ot-a")).to.exist;
+      expect(this.todo("ot-a").scores).to.be.undefined;
+    });
+
+    it("ignores todos owned by other sources", async function () {
+      this.habitica.addTodo({ alias: "6f92FmPq24QVvmQf", text: "Todoist" });
+      this.habitica.addTodo({ alias: "morning-run", text: "Hand-set" });
+      this.habitica.addTodo({ text: "No alias" });
+      this.openTodo.tasks.push(task("a"));
+      await this.run();
+      expect(this.habitica.todos).to.have.length(4);
+    });
+  });
+
+  describe("adopting tasks imported from Todoist", function () {
+    it("adopts the Todoist todo with the task's original Todoist ID", async function () {
+      const todo = this.habitica.addTodo({
+        alias: "6f92FmPq24QVvmQf",
+        text: "Old title",
+        priority: 1,
+      });
+      this.openTodo.tasks.push(
+        task("a", {
+          title: "New title",
+          origin: {
+            kind: "import",
+            provider: "todoist",
+            id: "6f92FmPq24QVvmQf",
+          },
+        }),
+      );
+      const { summary } = await this.run();
+      expect(this.habitica.todos).to.have.length(1);
+      expect(todo).to.include({
+        alias: "ot-a",
+        text: "New title",
+        priority: 0.1,
+      });
+      expect(summary).to.include({ adopted: 1, created: 0 });
+      expect(this.logger.infos.some((m) => m.includes("matched by Todoist ID")))
+        .to.be.true;
+    });
+
+    it("adopts by an identical title when there is no ID match", async function () {
+      const todo = this.habitica.addTodo({
+        alias: "9680612783",
+        text: "Call mom",
+        priority: 0.1,
+      });
+      this.openTodo.tasks.push(task("a", { title: "Call mom" }));
+      await this.run();
+      expect(todo.alias).to.equal("ot-a");
+      expect(this.habitica.todos).to.have.length(1);
+      expect(this.logger.infos.some((m) => m.includes("matched by title"))).to
+        .be.true;
+    });
+
+    it("doesn't adopt by title when several Todoist todos share it", async function () {
+      this.habitica.addTodo({ alias: "Aaaa1111", text: "Groceries" });
+      this.habitica.addTodo({ alias: "Bbbb2222", text: "Groceries" });
+      this.openTodo.tasks.push(task("a", { title: "Groceries" }));
+      await this.run();
+      expect(this.habitica.todos.map((t) => t.alias)).to.have.members([
+        "Aaaa1111",
+        "Bbbb2222",
+        "ot-a",
+      ]);
+    });
+
+    it("doesn't adopt by title when several tasks share it", async function () {
+      this.habitica.addTodo({ alias: "Aaaa1111", text: "Groceries" });
+      this.openTodo.tasks.push(
+        task("a", { title: "Groceries" }),
+        task("b", { title: "Groceries" }),
+      );
+      await this.run();
+      expect(this.todo("Aaaa1111")).to.exist;
+      expect(this.todo("ot-a")).to.exist;
+      expect(this.todo("ot-b")).to.exist;
+    });
+
+    it("lets an ID match win over another task's title match", async function () {
+      const todo = this.habitica.addTodo({ alias: "Aaaa1111", text: "Report" });
+      this.openTodo.tasks.push(
+        task("a", { title: "Report" }),
+        task("b", {
+          title: "Report (renamed)",
+          origin: { kind: "import", provider: "todoist", id: "Aaaa1111" },
+        }),
+      );
+      await this.run();
+      expect(todo.alias).to.equal("ot-b");
+      expect(this.todo("ot-a")).to.exist;
+    });
+
+    it("only adopts todos created by the Todoist sync", async function () {
+      this.habitica.addTodo({ alias: "morning-run", text: "Run" });
+      this.habitica.addTodo({ text: "Run" });
+      this.openTodo.tasks.push(task("a", { title: "Run" }));
+      await this.run();
+      expect(this.todo("morning-run")).to.exist;
+      expect(this.todo("ot-a")).to.exist;
+      expect(this.habitica.todos).to.have.length(3);
+    });
+  });
+
+  describe("completions between runs", function () {
+    it("doesn't score past completions on the first run", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s", { title: "Stretch", recurrence: "every day" }),
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - HOUR,
+        }),
+      );
+      const { state } = await this.run();
+      expect(this.openTodo.completionQueries).to.be.empty;
+      expect(this.habitica.dailies[0].scores).to.be.undefined;
+      expect(state.lastCompletionCheck).to.equal(NOW);
+    });
+
+    it("scores the matching daily when a recurring task occurrence is completed, once", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "stretch" });
+      this.openTodo.tasks.push(
+        task("s", { title: "Stretch ", recurrence: "every day" }),
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      const state = { lastCompletionCheck: NOW - 10 * 60000 };
+      const first = await this.run(state);
+      expect(this.openTodo.completionQueries).to.deep.equal([
+        NOW - 10 * 60000 - HOUR,
+      ]);
+      expect(this.habitica.dailies[0].scores).to.deep.equal(["up"]);
+      expect(first.summary.dailiesScored).to.equal(1);
+
+      this.now = NOW + 5 * 60000;
+      await this.run(first.state);
+      expect(this.habitica.dailies[0].scores).to.deep.equal(["up"]);
+    });
+
+    it("ignores skipped occurrences", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          skipped: true,
+          completed_at: NOW - 60000,
+        }),
+      );
+      await this.run({ lastCompletionCheck: NOW - HOUR });
+      expect(this.habitica.dailies[0].scores).to.be.undefined;
+    });
+
+    it("scores the fallback task when no daily matches", async function () {
+      this.habitica.habits.push({
+        _id: "hb",
+        type: "habit",
+        text: "Did a thing",
+      });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Water plants",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      await this.run(
+        { lastCompletionCheck: NOW - HOUR },
+        { unmatchedDailyTask: "Did a thing" },
+      );
+      expect(this.habitica.habits[0].scores).to.deep.equal(["up"]);
+    });
+
+    it("warns when no daily matches and there is no fallback", async function () {
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Water plants",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      await this.run({ lastCompletionCheck: NOW - HOUR });
+      expect(this.logger.warns.some((m) => m.includes("Water plants"))).to.be
+        .true;
+    });
+
+    it("creates and scores a task completed before it was ever synced", async function () {
+      this.openTodo.tasks.push(task("quick", { completed_at: NOW - 60000 }));
+      const { summary } = await this.run({ lastCompletionCheck: NOW - HOUR });
+      expect(this.todo("ot-quick")).to.include({ completed: true });
+      expect(this.todo("ot-quick").scores).to.deep.equal(["up"]);
+      expect(summary).to.include({ created: 1, scored: 1 });
+    });
+
+    it("doesn't score a completed todo twice", async function () {
+      this.habitica.addTodo({ alias: "ot-a", text: "Task a", priority: 0.1 });
+      this.openTodo.tasks.push(task("a", { completed_at: NOW - 60000 }));
+      const first = await this.run({ lastCompletionCheck: NOW - HOUR });
+      this.now = NOW + 60000;
+      await this.run(first.state);
+      expect(this.todo("ot-a").scores).to.deep.equal(["up"]);
+      expect(this.habitica.todos).to.have.length(1);
+    });
+
+    it("keeps the completion window when a completion fails, to retry it", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      sinon
+        .stub(this.habitica, "scoreTask")
+        .rejects(new Error("habitica down"));
+      const state = { lastCompletionCheck: NOW - HOUR };
+      const result = await this.run(state);
+      expect(result.state.lastCompletionCheck).to.equal(NOW - HOUR);
+      expect(result.state.scoredCompletions).to.be.empty;
+      expect(result.summary.failed).to.equal(1);
+    });
+
+    it("forgets scored completions once they fall out of the window", async function () {
+      const state = {
+        lastCompletionCheck: NOW - HOUR,
+        scoredCompletions: [
+          `old:${NOW - 3 * HOUR}`,
+          `recent:${NOW - 30 * 60000}`,
+        ],
+      };
+      const result = await this.run(state);
+      expect(result.state.scoredCompletions).to.deep.equal([
+        `recent:${NOW - 30 * 60000}`,
+      ]);
+    });
+  });
+});

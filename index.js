@@ -10,6 +10,7 @@ const { createSyncRunner } = require("./runner");
 const createLogger = require("./logger");
 const Habitica = require("./habitica");
 const Todoist = require("./todoist");
+const OpenTodo = require("./opentodo");
 const SyncScheduler = require("./scheduler");
 const { createServer } = require("./server");
 
@@ -18,14 +19,23 @@ const logger = createLogger(configDir);
 
 const createRunner = () => {
   const config = loadConfig(configDir, logger);
+  logger.info(
+    "Task sources: " +
+      [config.todoist && "Todoist", config.opentodo && "OpenTodo"]
+        .filter(Boolean)
+        .join(", "),
+  );
   return createSyncRunner({
     config,
-    todoist: Todoist.from(config.todoist.token, logger),
     habitica: Habitica.from(
       config.habitica.apiUser,
       config.habitica.apiKey,
       logger,
     ),
+    todoist: config.todoist && Todoist.from(config.todoist.token, logger),
+    openTodo:
+      config.opentodo &&
+      OpenTodo.from(config.opentodo.url, config.opentodo.token, logger),
     logger,
     configDir,
     initialSyncToken: process.env.INITIAL_SYNC_TOKEN,
@@ -36,8 +46,10 @@ const runOnceMode = async () => {
   try {
     await createRunner()();
   } catch (err) {
-    if (err.statusCode >= 500 && err.statusCode < 600) {
-      logger.error(`[TODOIST_SERVER_ERROR] ${err.message}`);
+    // Server-side errors at Todoist/OpenTodo are usually temporary; don't
+    // fail the run for them (the next scheduled run catches up).
+    if (err.transient) {
+      logger.error(`[SYNC_SERVER_ERROR] ${err.message}`);
       process.exitCode = 0;
       return;
     }

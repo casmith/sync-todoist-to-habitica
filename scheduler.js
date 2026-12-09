@@ -107,10 +107,11 @@ module.exports = class SyncScheduler {
     this.logger.info(`Sync starting (trigger: ${source})`);
     const run = { source, startedAt: startedAt.toISOString() };
     try {
-      await this.runOnce();
+      run.sources = (await this.runOnce()) || null;
       run.ok = true;
       run.error = null;
     } catch (err) {
+      run.sources = err.results || null;
       run.ok = false;
       run.error = err.message;
       this.logger.error(`Sync failed (trigger: ${source}):`, err);

@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.4.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.3.1...todoist-habitica-v1.4.0) (2026-12-09)
+
+
+### Features
+
+* add daemon mode with HTTP-triggered, coalesced syncs ([#201](https://github.com/casmith/sync-todoist-to-habitica/issues/201)) ([a1a0c81](https://github.com/casmith/sync-todoist-to-habitica/commit/a1a0c81118814851998e87b676420d5f7c48156c))
+* ignore OpenTodo projects by ID ([#204](https://github.com/casmith/sync-todoist-to-habitica/issues/204)) ([b6d9658](https://github.com/casmith/sync-todoist-to-habitica/commit/b6d96582d5fda4f10bfdf9d0a20d12ebec09ad36))
+* sync OpenTodo tasks to Habitica, alongside or instead of Todoist ([#203](https://github.com/casmith/sync-todoist-to-habitica/issues/203)) ([f00f0ee](https://github.com/casmith/sync-todoist-to-habitica/commit/f00f0eee0075f60ab5929dfaa8b0cee58bdeff48))
+* trigger daemon syncs from signed OpenTodo webhooks ([#205](https://github.com/casmith/sync-todoist-to-habitica/issues/205)) ([753ae4d](https://github.com/casmith/sync-todoist-to-habitica/commit/753ae4d167473694982798bcf779ec5fc40ccfd5))
+
+
+### Bug Fixes
+
+* **deps:** bump axios from 1.18.0 to 1.18.1 ([#170](https://github.com/casmith/sync-todoist-to-habitica/issues/170)) ([ab3039d](https://github.com/casmith/sync-todoist-to-habitica/commit/ab3039da7e83aabb23a3c84b035abd4332f1fecc))
+* **deps:** bump axios from 1.18.1 to 1.19.0 ([#180](https://github.com/casmith/sync-todoist-to-habitica/issues/180)) ([7f7a08d](https://github.com/casmith/sync-todoist-to-habitica/commit/7f7a08d71df137791b37fad656d72586d084c009))
+* **deps:** bump axios from 1.19.0 to 1.20.0 ([#184](https://github.com/casmith/sync-todoist-to-habitica/issues/184)) ([188c767](https://github.com/casmith/sync-todoist-to-habitica/commit/188c76750c9e536a4848fc73ccedae9e50d4caef))
+* **deps:** bump brace-expansion ([#181](https://github.com/casmith/sync-todoist-to-habitica/issues/181)) ([9e9cfe1](https://github.com/casmith/sync-todoist-to-habitica/commit/9e9cfe1b902a31b79f91fa20962b3752b245e7c0))
+* **deps:** bump brace-expansion ([#192](https://github.com/casmith/sync-todoist-to-habitica/issues/192)) ([020f3a3](https://github.com/casmith/sync-todoist-to-habitica/commit/020f3a3e4e3c4281cf06f8d26f348bea364abbb5))
+* **deps:** bump follow-redirects from 1.16.0 to 1.16.1 ([#193](https://github.com/casmith/sync-todoist-to-habitica/issues/193)) ([1a87e28](https://github.com/casmith/sync-todoist-to-habitica/commit/1a87e28549c855f7912b56f57f3c10141a243a8e))
+* **deps:** bump js-yaml ([#190](https://github.com/casmith/sync-todoist-to-habitica/issues/190)) ([acae33c](https://github.com/casmith/sync-todoist-to-habitica/commit/acae33c1acc5ac4264fb136b11e7ea2cc13ab97a))
+* **deps:** bump uuid and istanbul-lib-processinfo ([#172](https://github.com/casmith/sync-todoist-to-habitica/issues/172)) ([0410a83](https://github.com/casmith/sync-todoist-to-habitica/commit/0410a83e31ea5c4e2a7785aa549e7843943bbbfc))
+* **deps:** bump uuid from 14.0.0 to 14.0.1 ([#168](https://github.com/casmith/sync-todoist-to-habitica/issues/168)) ([09ce726](https://github.com/casmith/sync-todoist-to-habitica/commit/09ce726583a55171ee555b6803e91c20dce2bf90))
+* **deps:** bump uuid from 14.0.1 to 14.0.2 ([#183](https://github.com/casmith/sync-todoist-to-habitica/issues/183)) ([8ed08bb](https://github.com/casmith/sync-todoist-to-habitica/commit/8ed08bb8ed9a73235434c033992a0d42960f3577))
+* only treat Habitica tasks created by the Todoist sync as its own ([#202](https://github.com/casmith/sync-todoist-to-habitica/issues/202)) ([f859965](https://github.com/casmith/sync-todoist-to-habitica/commit/f859965f73c85b4e4a3d893dd5e8349100c39640))
+
 ## [1.3.1](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.3.0...todoist-habitica-v1.3.1) (2026-06-19)
 
 

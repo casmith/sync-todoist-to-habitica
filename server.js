@@ -49,6 +49,43 @@ const hasValidTodoistSignature = (req, rawBody, clientSecret) => {
   );
 };
 
+// How far X-OpenTodo-Timestamp may be from now, either way, to limit replays.
+const OPENTODO_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
+
+/**
+ * OpenTodo signs webhook deliveries with an HMAC-SHA256 of
+ * "<X-OpenTodo-Timestamp>.<raw body>", keyed with the webhook secret
+ * (including its whsec_ prefix), sent as "v1=<hex>" in X-OpenTodo-Signature.
+ * The timestamp is Unix seconds and is part of what's signed.
+ */
+const hasValidOpenTodoSignature = (req, rawBody, secret, nowMs) => {
+  const timestamp = req.headers["x-opentodo-timestamp"];
+  const signature = req.headers["x-opentodo-signature"];
+  if (!timestamp || !signature || !/^\d+$/.test(timestamp)) {
+    return false;
+  }
+  const ageSeconds = Math.abs(nowMs / 1000 - Number(timestamp));
+  if (ageSeconds > OPENTODO_TIMESTAMP_TOLERANCE_SECONDS) {
+    return false;
+  }
+  const expected = Buffer.from(
+    "v1=" +
+      crypto
+        .createHmac("sha256", secret)
+        .update(`${timestamp}.`)
+        .update(rawBody)
+        .digest("hex"),
+  );
+  const provided = Buffer.from(signature);
+  return (
+    provided.length === expected.length &&
+    crypto.timingSafeEqual(provided, expected)
+  );
+};
+
+// OpenTodo events that can change what syncs to Habitica.
+const OPENTODO_SYNC_EVENTS = /^(task|project|import)\./;
+
 class BodyTooLargeError extends Error {}
 
 const readBody = (req) =>
@@ -92,12 +129,16 @@ const todoistEventName = (rawBody) => {
  *   POST /sync              trigger a sync (bearer token)
  *   POST /webhooks/todoist  trigger a sync (Todoist HMAC signature); only
  *                           available when todoistClientSecret is set
+ *   POST /webhooks/opentodo trigger a sync (OpenTodo HMAC signature); only
+ *                           available when openTodoWebhookSecret is set
  */
 const createServer = ({
   scheduler,
   logger,
   triggerToken,
   todoistClientSecret,
+  openTodoWebhookSecret,
+  now = Date.now,
 }) => {
   if (!triggerToken) {
     throw new Error("A trigger token is required");
@@ -133,6 +174,45 @@ const createServer = ({
         }
         logger.info(`Todoist webhook received: ${todoistEventName(rawBody)}`);
         trigger(res, "todoist-webhook");
+      },
+    };
+  }
+
+  if (openTodoWebhookSecret) {
+    routes["/webhooks/opentodo"] = {
+      POST: async (req, res) => {
+        const rawBody = await readBody(req);
+        if (
+          !hasValidOpenTodoSignature(req, rawBody, openTodoWebhookSecret, now())
+        ) {
+          logger.warn(
+            "Rejected OpenTodo webhook with an invalid or expired signature",
+          );
+          sendJson(res, 401, { error: "invalid signature" });
+          return;
+        }
+        // Read the event from the signed body, not the unsigned header.
+        let event;
+        try {
+          event = JSON.parse(rawBody.toString("utf8")).event;
+        } catch {
+          sendJson(res, 400, { error: "invalid JSON" });
+          return;
+        }
+        if (typeof event !== "string") {
+          sendJson(res, 400, { error: "missing event" });
+          return;
+        }
+        logger.info(`OpenTodo webhook received: ${event}`);
+        if (event === "ping") {
+          sendJson(res, 200, { result: "pong" });
+          return;
+        }
+        if (!OPENTODO_SYNC_EVENTS.test(event)) {
+          sendJson(res, 202, { result: "ignored" });
+          return;
+        }
+        trigger(res, "opentodo-webhook");
       },
     };
   }

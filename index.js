@@ -80,6 +80,7 @@ const runDaemonMode = async () => {
     logger,
     triggerToken: options.triggerToken,
     todoistClientSecret: options.todoistClientSecret,
+    openTodoWebhookSecret: options.openTodoWebhookSecret,
   });
   await listen(server, options.port);
 
@@ -88,6 +89,11 @@ const runDaemonMode = async () => {
     options.todoistClientSecret
       ? "Todoist webhook endpoint enabled at POST /webhooks/todoist"
       : "Todoist webhook endpoint disabled (TODOIST_CLIENT_SECRET not set)",
+  );
+  logger.info(
+    options.openTodoWebhookSecret
+      ? "OpenTodo webhook endpoint enabled at POST /webhooks/opentodo"
+      : "OpenTodo webhook endpoint disabled (OPENTODO_WEBHOOK_SECRET not set)",
   );
   logger.info(
     options.syncIntervalMs

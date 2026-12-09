@@ -211,6 +211,7 @@ const loadDaemonOptions = (env = process.env) => {
     port,
     triggerToken,
     todoistClientSecret: env.TODOIST_CLIENT_SECRET || null,
+    openTodoWebhookSecret: env.OPENTODO_WEBHOOK_SECRET || null,
     syncIntervalMs,
     syncOnStart: parseBoolean("SYNC_ON_START", env.SYNC_ON_START, true),
   };

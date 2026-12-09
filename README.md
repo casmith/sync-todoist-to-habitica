@@ -43,7 +43,8 @@ the sync never writes to OpenTodo.
   "opentodo": {
     "url": "https://todo.example.com",
     "token": "ot_...",
-    "ignoreProjects": ["Someday"]
+    "ignoreProjects": ["Someday"],
+    "ignoreProjectIds": ["12"]
   }
 }
 ```
@@ -53,8 +54,21 @@ the sync never writes to OpenTodo.
 | `opentodo.url`                | `OPENTODO_URL`                  | Your OpenTodo instance, e.g. `https://todo.example.com`.                                |
 | `opentodo.token`              | `OPENTODO_API_TOKEN`            | API token with Read access.                                                             |
 | `opentodo.ignoreProjects`     |                                 | Names of OpenTodo projects whose tasks aren't synced.                                   |
+| `opentodo.ignoreProjectIds`   | `OPENTODO_IGNORE_PROJECT_IDS`   | IDs of OpenTodo projects whose tasks aren't synced (comma-separated in the env var).    |
 | `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK` | Habitica daily or habit to score when a recurring task has no daily with the same name. |
 | `opentodo.dryRun`             | `OPENTODO_DRY_RUN`              | `true` to log what would change in Habitica without changing it (see below).            |
+
+To find a project's ID, list your projects:
+
+```shell
+curl -s -H "Authorization: Bearer $OPENTODO_API_TOKEN" \
+  "$OPENTODO_URL/api/v1/projects" | jq '.projects[] | {id, name}'
+```
+
+Tasks in an ignored project are left out entirely: they don't become todos,
+and completing them, recurring ones included, scores nothing. If a project
+is ignored after its tasks were synced, their Habitica todos are deleted on
+the next sync.
 
 ### What syncs
 

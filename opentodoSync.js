@@ -44,6 +44,7 @@ module.exports = class OpenTodoSync {
     this.habitica = habitica;
     this.logger = logger;
     this.ignoreProjects = options.ignoreProjects || [];
+    this.ignoreProjectIds = (options.ignoreProjectIds || []).map(String);
     this.unmatchedDailyTask = options.unmatchedDailyTask;
     this.now = options.now || Date.now;
   }
@@ -135,7 +136,13 @@ module.exports = class OpenTodoSync {
       !task.recurrence &&
       !task.series_id &&
       !task.parent_id &&
-      !(task.project_id && run.ignoredProjects.has(String(task.project_id)))
+      !this._isIgnored(task, run)
+    );
+  }
+
+  _isIgnored(task, run) {
+    return (
+      !!task.project_id && run.ignoredProjects.has(String(task.project_id))
     );
   }
 
@@ -155,6 +162,12 @@ module.exports = class OpenTodoSync {
         this.logger.warn(`OpenTodo project to ignore not found: ${name}`);
       }
       matches.forEach((p) => ids.add(String(p.id)));
+    }
+    for (const id of this.ignoreProjectIds) {
+      if (!projects.some((p) => String(p.id) === id)) {
+        this.logger.warn(`OpenTodo project ID to ignore not found: ${id}`);
+      }
+      ids.add(id);
     }
     return ids;
   }
@@ -361,6 +374,18 @@ module.exports = class OpenTodoSync {
           },
           run,
         );
+      } else if (this._isIgnored(task, run)) {
+        await this._attempt(
+          `delete Habitica todo "${habiticaTask.text}"`,
+          async () => {
+            this.logger.info(
+              `Deleting Habitica todo (its OpenTodo project is ignored): ${habiticaTask.text}`,
+            );
+            await this.habitica.deleteTask(habiticaTask._id);
+            run.summary.deleted++;
+          },
+          run,
+        );
       } else if (task.completed_at) {
         await this._attempt(
           `score Habitica todo "${habiticaTask.text}"`,
@@ -376,7 +401,7 @@ module.exports = class OpenTodoSync {
         );
       } else {
         // Still open, but no longer a plain todo (e.g. it became a subtask or
-        // recurring, or moved to an ignored project). Leave it alone.
+        // recurring). Leave it alone.
         this.logger.info(
           `Leaving Habitica todo alone, its OpenTodo task is no longer synced: ${habiticaTask.text}`,
         );
@@ -393,12 +418,21 @@ module.exports = class OpenTodoSync {
       if (!task.completed_at || task.skipped || task.sample || task.habit) {
         continue;
       }
-      if (this._isDeleted(task, run)) continue;
+      // An occurrence may not carry its series' project, so check both.
+      const series = task.series_id
+        ? run.tasksById.get(String(task.series_id))
+        : undefined;
+      if (
+        this._isDeleted(task, run) ||
+        this._isIgnored(task, run) ||
+        (series && this._isIgnored(series, run))
+      ) {
+        continue;
+      }
       const key = completionKey(task);
       if (run.scored.has(key)) continue;
 
       if (task.series_id || task.recurrence) {
-        const series = run.tasksById.get(String(task.series_id));
         const name = title(series || task);
         ok =
           (await this._attempt(

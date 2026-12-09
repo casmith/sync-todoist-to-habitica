@@ -172,6 +172,27 @@ describe("OpenTodoSync", function () {
       expect(this.logger.warns.some((m) => m.includes("Nope"))).to.be.true;
     });
 
+    it("skips tasks in projects ignored by ID", async function () {
+      this.openTodo.projects.push(
+        { id: 7, name: "Shopping", deleted_at: null },
+        { id: 8, name: "Chores", deleted_at: null },
+      );
+      this.openTodo.tasks.push(
+        task("milk", { project_id: 7 }),
+        task("dishes", { project_id: 8 }),
+      );
+      await this.run({}, { ignoreProjectIds: ["7"] });
+      expect(this.habitica.todos.map((t) => t.alias)).to.deep.equal([
+        "ot-dishes",
+      ]);
+      expect(this.logger.warns).to.be.empty;
+    });
+
+    it("warns about ignored project IDs that don't exist", async function () {
+      await this.run({}, { ignoreProjectIds: ["404"] });
+      expect(this.logger.warns.some((m) => m.includes("404"))).to.be.true;
+    });
+
     it("updates a todo when the task changes", async function () {
       this.habitica.addTodo({
         alias: "ot-a",
@@ -289,6 +310,20 @@ describe("OpenTodoSync", function () {
       await this.run();
       expect(this.todo("ot-a")).to.exist;
       expect(this.todo("ot-a").scores).to.be.undefined;
+    });
+
+    it("deletes the todo, without scoring it, when its project becomes ignored", async function () {
+      this.openTodo.projects.push({ id: "shop", name: "Shopping" });
+      this.habitica.addTodo({ alias: "ot-b", text: "Task b", priority: 0.1 });
+      this.openTodo.tasks.push(
+        task("a", { project_id: "shop" }),
+        task("b", { project_id: "shop", completed_at: NOW - HOUR }),
+      );
+      sinon.spy(this.habitica, "scoreTask");
+      const { summary } = await this.run({}, { ignoreProjectIds: ["shop"] });
+      expect(this.habitica.todos).to.be.empty;
+      expect(this.habitica.scoreTask.called).to.be.false;
+      expect(summary.deleted).to.equal(2);
     });
 
     it("ignores todos owned by other sources", async function () {
@@ -431,6 +466,27 @@ describe("OpenTodoSync", function () {
       this.now = NOW + 5 * 60000;
       await this.run(first.state);
       expect(this.habitica.dailies[0].scores).to.deep.equal(["up"]);
+    });
+
+    it("ignores completions in ignored projects", async function () {
+      this.openTodo.projects.push({ id: "shop", name: "Shopping" });
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s", {
+          title: "Stretch",
+          recurrence: "every day",
+          project_id: "shop",
+        }),
+        task("s1", { title: "Stretch", series_id: "s", completed_at: NOW - 1 }),
+        task("milk", { project_id: "shop", completed_at: NOW - 1 }),
+      );
+      sinon.spy(this.habitica, "scoreTask");
+      await this.run(
+        { lastCompletionCheck: NOW - HOUR },
+        { ignoreProjectIds: ["shop"] },
+      );
+      expect(this.habitica.scoreTask.called).to.be.false;
+      expect(this.habitica.todos).to.be.empty;
     });
 
     it("ignores skipped occurrences", async function () {

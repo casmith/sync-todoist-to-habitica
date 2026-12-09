@@ -111,6 +111,7 @@ describe("config", function () {
           url: "https://todo.example.com",
           token: "ot_token",
           ignoreProjects: [],
+          ignoreProjectIds: [],
           unmatchedDailyTask: undefined,
           dryRun: false,
         });
@@ -151,6 +152,25 @@ describe("config", function () {
         });
         expect(config.opentodo.dryRun).to.be.true;
         expect(config.opentodo.unmatchedDailyTask).to.equal("Fallback");
+      });
+
+      it("reads ignored project IDs from a comma-separated list", function () {
+        const config = loadConfig(this.dir, this.logger, {
+          ...OPENTODO_ENV,
+          OPENTODO_IGNORE_PROJECT_IDS: " 12, abc ,,",
+        });
+        expect(config.opentodo.ignoreProjectIds).to.deep.equal(["12", "abc"]);
+      });
+
+      it("prefers ignoreProjectIds from config.json, as strings", function () {
+        this.writeConfig({
+          habitica: { apiUser: "u", apiKey: "k" },
+          opentodo: { url: "http://ot", token: "t", ignoreProjectIds: [12] },
+        });
+        const config = loadConfig(this.dir, this.logger, {
+          OPENTODO_IGNORE_PROJECT_IDS: "99",
+        });
+        expect(config.opentodo.ignoreProjectIds).to.deep.equal(["12"]);
       });
 
       it("requires both the URL and the token", function () {

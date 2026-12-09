@@ -127,6 +127,7 @@ describe("runner", function () {
 
     it("passes the saved OpenTodo state and options", async function () {
       this.config.opentodo.ignoreProjects = ["Work"];
+      this.config.opentodo.ignoreProjectIds = ["7"];
       this.config.opentodo.unmatchedDailyTask = "Fallback";
       fs.writeFileSync(
         this.lastRunFile,
@@ -139,6 +140,7 @@ describe("runner", function () {
       const sync = this.openTodoStub.firstCall.thisValue;
       expect(sync.habitica).to.equal(this.habitica);
       expect(sync.ignoreProjects).to.deep.equal(["Work"]);
+      expect(sync.ignoreProjectIds).to.deep.equal(["7"]);
       expect(sync.unmatchedDailyTask).to.equal("Fallback");
     });
 

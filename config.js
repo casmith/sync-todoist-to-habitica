@@ -115,6 +115,10 @@ const loadConfig = (configDir, logger, env = process.env) => {
   if (config.opentodo) {
     config.opentodo.url = config.opentodo.url.replace(/\/+$/, "");
     config.opentodo.ignoreProjects = config.opentodo.ignoreProjects || [];
+    config.opentodo.ignoreProjectIds = (
+      config.opentodo.ignoreProjectIds ||
+      parseList(env.OPENTODO_IGNORE_PROJECT_IDS)
+    ).map(String);
     config.opentodo.unmatchedDailyTask =
       config.opentodo.unmatchedDailyTask || env.OPENTODO_UNMATCHED_DAILY_TASK;
     config.opentodo.dryRun =
@@ -151,6 +155,13 @@ const resolveMode = (argv = process.argv, env = process.env) => {
 };
 
 const MIN_TRIGGER_TOKEN_LENGTH = 32;
+
+// Splits a comma-separated environment variable, dropping empty entries.
+const parseList = (value) =>
+  (value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 
 const parseBoolean = (name, value, defaultValue) => {
   if (value === undefined || value === "") {

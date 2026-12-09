@@ -79,6 +79,7 @@ const createSyncRunner = ({
       logger,
       {
         ignoreProjects: options.ignoreProjects,
+        ignoreProjectIds: options.ignoreProjectIds,
         unmatchedDailyTask: options.unmatchedDailyTask,
       },
     );

@@ -2,15 +2,16 @@
 
 [![codecov](https://codecov.io/gh/casmith/sync-todoist-to-habitica/branch/master/graph/badge.svg?token=ODO5BC1ZEP)](https://codecov.io/gh/casmith/sync-todoist-to-habitica)
 
-A utility for syncing todoist tasks to habitica.
+A utility for syncing tasks from [Todoist](https://todoist.com) and/or
+[OpenTodo](https://open-todo.app) to [Habitica](https://habitica.com).
 
-This is not created by, affiliated with, or supported by Doist.
+This is not created by, affiliated with, or supported by Doist or OpenTodo.
 
 ## Requirements
 
 - Node.js 24 or newer
-- A todoist account
-- A habitica account
+- A Habitica account
+- A Todoist account, an OpenTodo instance, or both
 
 ## Usage
 
@@ -23,6 +24,80 @@ $ node index.js
 ```
 
 That's it! You can configure it to run on a schedule with something like crontab.
+
+Instead of `config.json`, the credentials can come from environment variables:
+`HABITICA_API_USER` and `HABITICA_API_KEY`, plus `TODOIST_API_TOKEN` and/or
+`OPENTODO_URL` and `OPENTODO_API_TOKEN` (see [OpenTodo](#opentodo)). When both
+sources are configured, each sync runs Todoist first, then OpenTodo. If one
+fails, the other still runs.
+
+## OpenTodo
+
+OpenTodo tasks sync to Habitica alongside, or instead of, Todoist. Use an
+OpenTodo API token with **Read** access (Settings → Integrations → API tokens);
+the sync never writes to OpenTodo.
+
+```json
+{
+  "habitica": { "apiUser": "", "apiKey": "" },
+  "opentodo": {
+    "url": "https://todo.example.com",
+    "token": "ot_...",
+    "ignoreProjects": ["Someday"]
+  }
+}
+```
+
+| `config.json`                 | Environment variable            | Description                                                                             |
+| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `opentodo.url`                | `OPENTODO_URL`                  | Your OpenTodo instance, e.g. `https://todo.example.com`.                                |
+| `opentodo.token`              | `OPENTODO_API_TOKEN`            | API token with Read access.                                                             |
+| `opentodo.ignoreProjects`     |                                 | Names of OpenTodo projects whose tasks aren't synced.                                   |
+| `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK` | Habitica daily or habit to score when a recurring task has no daily with the same name. |
+| `opentodo.dryRun`             | `OPENTODO_DRY_RUN`              | `true` to log what would change in Habitica without changing it (see below).            |
+
+### What syncs
+
+- **Open tasks** become Habitica todos, and stay up to date when their title,
+  priority (1 → hard, 2 → medium, 3 → easy, 4 → trivial) or due date change.
+- **Completing** a task scores its todo. **Reopening** it reopens the todo and
+  takes the reward back. **Deleting** it, or its project, deletes the todo.
+- **Recurring tasks** score the Habitica daily with the same name (ignoring
+  case) when an occurrence is completed. Skipped occurrences don't count.
+- A task created and completed between two syncs is created and scored, so it
+  still earns its reward.
+- Not synced yet: subtasks and habits.
+
+Each sync compares the current OpenTodo tasks with Habitica, so a missed run
+or webhook is caught up on the next one. The first sync doesn't score tasks
+completed before it ran.
+
+### Migrating from Todoist
+
+If you move your tasks from Todoist to OpenTodo, the Habitica todos the
+Todoist sync created are **adopted** by the OpenTodo sync instead of being
+duplicated. They keep their history, and from then on they follow the
+OpenTodo task, not the Todoist one. A Habitica todo is adopted when:
+
+1. the OpenTodo task was imported from Todoist and its original Todoist ID
+   matches the todo, or
+2. failing that, exactly one Todoist-created Habitica todo and exactly one
+   OpenTodo task share the same title.
+
+Every adoption is logged. Suggested cutover:
+
+1. Run once with `OPENTODO_DRY_RUN=true` and check the log: it lists every
+   todo that would be created, adopted, scored or deleted.
+2. Import from Todoist in OpenTodo with **Fetch from Todoist** (Settings →
+   Data → Import data), which uses the Todoist API and keeps each task's
+   Todoist ID. A backup or CSV import may not, leaving only title matches.
+3. Run the sync. From now on, edit tasks only in OpenTodo. The Todoist import
+   is a one-off, so later changes in Todoist don't reach OpenTodo.
+4. When you're done with Todoist, remove its credentials.
+
+Each sync only touches the Habitica tasks it created: Todoist's aliases are
+Todoist IDs, and OpenTodo's start with `ot-`. Habitica tasks you created by
+hand are left alone.
 
 ## Daemon mode
 

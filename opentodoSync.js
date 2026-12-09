@@ -1,0 +1,472 @@
+"use strict";
+
+const {
+  openTodoAlias,
+  isOpenTodoAlias,
+  isTodoistAlias,
+  OPENTODO_PREFIX,
+} = require("./aliases");
+
+// OpenTodo priority: 1 = highest, 4 = default. Mapped like the Todoist sync
+// maps its levels: the default is "trivial", the highest is "hard".
+const PRIORITY_MAP = { 1: 2, 2: 1.5, 3: 1, 4: 0.1 };
+const DEFAULT_PRIORITY = 0.1;
+
+// Completions are fetched from a little before the last check, so clock skew
+// or a slow run can't make one fall between two runs. Already-scored
+// completions are remembered, so the overlap never scores anything twice.
+const COMPLETION_OVERLAP_MS = 60 * 60 * 1000;
+
+const title = (task) => (task.title || "").trim();
+const habiticaDate = (date) => (date ? String(date).slice(0, 10) : null);
+const completionKey = (task) => `${task.id}:${task.completed_at}`;
+const completionTime = (key) => Number(key.slice(key.lastIndexOf(":") + 1));
+
+/**
+ * Syncs OpenTodo tasks to Habitica by comparing full snapshots, so it needs
+ * only a read-only token and recovers from missed runs on its own.
+ *
+ * - Open tasks become Habitica todos (alias "ot-<id>"), kept up to date.
+ * - When the OpenTodo task is completed, its todo is scored; when deleted
+ *   (directly or with its project), its todo is deleted.
+ * - Tasks imported from Todoist adopt the Habitica todo the Todoist sync
+ *   created for them, instead of creating a duplicate: matched by the Todoist
+ *   ID in `origin`, or else by an identical, unambiguous title.
+ * - Completing an occurrence of a recurring task scores the Habitica daily
+ *   with the same title.
+ * - A task created and completed between two runs is created and scored.
+ *
+ * Not synced (yet): subtasks, habits, start-guide samples.
+ */
+module.exports = class OpenTodoSync {
+  constructor(openTodo, habitica, logger, options = {}) {
+    this.openTodo = openTodo;
+    this.habitica = habitica;
+    this.logger = logger;
+    this.ignoreProjects = options.ignoreProjects || [];
+    this.unmatchedDailyTask = options.unmatchedDailyTask;
+    this.now = options.now || Date.now;
+  }
+
+  /**
+   * Runs one sync. `state` is what the previous run returned (or {}).
+   * Resolves to { state, summary }; persist `state` for the next run.
+   */
+  async sync(state = {}) {
+    const startedAt = this.now();
+    this.logger.info("*** OPENTODO SYNC STARTED ***");
+
+    const tasks = await this.openTodo.listTasks({ includeDeleted: true });
+    const projects = await this.openTodo.listProjects({ includeDeleted: true });
+    const completions = state.lastCompletionCheck
+      ? await this.openTodo.listTasks({
+          completedAfter: state.lastCompletionCheck - COMPLETION_OVERLAP_MS,
+        })
+      : [];
+    const todos = await this.habitica.listTasks("todos");
+    const dailies = await this.habitica.listDailies();
+    const habits = await this.habitica.listTasks("habits");
+    this.logger.info(
+      `Loaded ${tasks.length} OpenTodo tasks, ${completions.length} recent completions, ${todos.length} Habitica todos`,
+    );
+
+    const run = {
+      tasksById: new Map(tasks.map((t) => [String(t.id), t])),
+      deletedProjects: new Set(
+        projects.filter((p) => p.deleted_at).map((p) => String(p.id)),
+      ),
+      ignoredProjects: this._ignoredProjectIds(projects),
+      owned: new Map(
+        todos.filter((h) => isOpenTodoAlias(h.alias)).map((h) => [h.alias, h]),
+      ),
+      todos,
+      dailies,
+      habits,
+      scored: new Set(state.scoredCompletions || []),
+      summary: {
+        created: 0,
+        updated: 0,
+        adopted: 0,
+        scored: 0,
+        deleted: 0,
+        reopened: 0,
+        dailiesScored: 0,
+        failed: 0,
+      },
+    };
+
+    const openTasks = tasks.filter(
+      (t) =>
+        this._isTodo(t, run) && !t.completed_at && !this._isDeleted(t, run),
+    );
+    await this._syncOpenTasks(openTasks, run);
+    await this._syncClosedTasks(openTasks, run);
+    const completionsOk = await this._syncCompletions(completions, run);
+
+    // Only move the completion window forward when every completion was
+    // handled, so a failed one is retried next run.
+    const lastCompletionCheck =
+      completionsOk || !state.lastCompletionCheck
+        ? startedAt
+        : state.lastCompletionCheck;
+    const windowStart = lastCompletionCheck - COMPLETION_OVERLAP_MS;
+    const newState = {
+      lastCompletionCheck,
+      scoredCompletions: [...run.scored].filter(
+        (key) => completionTime(key) >= windowStart,
+      ),
+    };
+
+    this.logger.info(
+      `OpenTodo sync done: ${JSON.stringify(run.summary)}` +
+        (state.lastCompletionCheck
+          ? ""
+          : " (first run: completions before now are not scored)"),
+    );
+    return { state: newState, summary: run.summary };
+  }
+
+  // A task that becomes a Habitica todo.
+  _isTodo(task, run) {
+    return (
+      !task.sample &&
+      !task.habit &&
+      !task.skipped &&
+      !task.recurrence &&
+      !task.series_id &&
+      !task.parent_id &&
+      !(task.project_id && run.ignoredProjects.has(String(task.project_id)))
+    );
+  }
+
+  // Deleting a project only stamps the project, not its tasks.
+  _isDeleted(task, run) {
+    return (
+      !!task.deleted_at ||
+      (!!task.project_id && run.deletedProjects.has(String(task.project_id)))
+    );
+  }
+
+  _ignoredProjectIds(projects) {
+    const ids = new Set();
+    for (const name of this.ignoreProjects) {
+      const matches = projects.filter((p) => p.name === name && !p.deleted_at);
+      if (matches.length === 0) {
+        this.logger.warn(`OpenTodo project to ignore not found: ${name}`);
+      }
+      matches.forEach((p) => ids.add(String(p.id)));
+    }
+    return ids;
+  }
+
+  _habiticaTodo(task, alias) {
+    const todo = {
+      type: "todo",
+      text: title(task),
+      alias,
+      priority: PRIORITY_MAP[task.priority] ?? DEFAULT_PRIORITY,
+    };
+    if (task.due?.date) {
+      todo.date = task.due.date;
+    }
+    return todo;
+  }
+
+  // The update for an existing Habitica todo. A removed due date has to be
+  // cleared explicitly; leaving it out would keep Habitica's old date.
+  _update(habiticaTask, wanted) {
+    return !wanted.date && habiticaTask.date
+      ? { ...wanted, date: null }
+      : wanted;
+  }
+
+  // Runs one change, logging and counting a failure instead of aborting.
+  async _attempt(description, fn, run) {
+    try {
+      await fn();
+      return true;
+    } catch (err) {
+      run.summary.failed++;
+      this.logger.error(`Failed to ${description}:`, err);
+      return false;
+    }
+  }
+
+  async _syncOpenTasks(openTasks, run) {
+    const adoptions = this._planAdoptions(
+      openTasks.filter((t) => !run.owned.has(openTodoAlias(t.id))),
+      run,
+    );
+
+    for (const task of openTasks) {
+      const alias = openTodoAlias(task.id);
+      const wanted = this._habiticaTodo(task, alias);
+      const existing = run.owned.get(alias);
+      const adoption = adoptions.get(task);
+
+      if (existing) {
+        if (this._differs(existing, wanted)) {
+          await this._attempt(
+            `update Habitica todo "${wanted.text}"`,
+            async () => {
+              this.logger.info(`Updating Habitica todo: ${wanted.text}`);
+              await this.habitica.updateTask(this._update(existing, wanted));
+              run.summary.updated++;
+            },
+            run,
+          );
+        }
+      } else if (adoption) {
+        const { habiticaTask, matchedBy } = adoption;
+        await this._attempt(
+          `adopt Habitica todo "${habiticaTask.text}"`,
+          async () => {
+            this.logger.info(
+              `Adopting Habitica todo "${habiticaTask.text}" from Todoist ` +
+                `(matched by ${matchedBy}): ${habiticaTask.alias} -> ${alias}`,
+            );
+            await this.habitica.updateTaskAlias(habiticaTask._id, alias);
+            run.summary.adopted++;
+            if (this._differs(habiticaTask, wanted)) {
+              await this.habitica.updateTask(
+                this._update(habiticaTask, wanted),
+              );
+            }
+          },
+          run,
+        );
+      } else {
+        await this._attempt(
+          `create Habitica todo "${wanted.text}"`,
+          async () => {
+            this.logger.info(`Creating Habitica todo: ${wanted.text}`);
+            try {
+              await this.habitica.createTask(wanted);
+              run.summary.created++;
+            } catch (err) {
+              if (!(await this._reopenCompleted(wanted))) throw err;
+              run.summary.reopened++;
+            }
+          },
+          run,
+        );
+      }
+    }
+  }
+
+  // Creating a todo fails if its alias is taken. For an open OpenTodo task
+  // with no active Habitica todo, that means the task was reopened: its
+  // completed todo still exists in Habitica and keeps the alias. Reopen that
+  // todo (scoring it down also takes back the reward). Returns true if done.
+  async _reopenCompleted(wanted) {
+    let habiticaTask;
+    try {
+      const response = await this.habitica.getTask(wanted.alias);
+      habiticaTask = response?.data || response;
+    } catch {
+      return false;
+    }
+    if (!habiticaTask?.completed) {
+      return false;
+    }
+    this.logger.info(
+      `Reopening Habitica todo (reopened in OpenTodo): ${wanted.text}`,
+    );
+    await this.habitica.scoreTask(habiticaTask._id, "down");
+    if (this._differs(habiticaTask, wanted)) {
+      await this.habitica.updateTask(this._update(habiticaTask, wanted));
+    }
+    return true;
+  }
+
+  // Matches OpenTodo tasks imported from Todoist with the Habitica todos the
+  // Todoist sync created. Todoist IDs are matched first, so a title match can
+  // never take a todo that belongs to another task's ID match.
+  _planAdoptions(candidates, run) {
+    const todoistTodos = run.todos.filter((h) => isTodoistAlias(h.alias));
+    const byTodoistId = new Map(todoistTodos.map((h) => [String(h.alias), h]));
+    const claimed = new Set();
+    const adoptions = new Map();
+
+    for (const task of candidates) {
+      const origin = task.origin;
+      if (origin?.provider !== "todoist" || !origin.id) continue;
+      const habiticaTask = byTodoistId.get(String(origin.id));
+      if (habiticaTask && !claimed.has(habiticaTask)) {
+        claimed.add(habiticaTask);
+        adoptions.set(task, { habiticaTask, matchedBy: "Todoist ID" });
+      }
+    }
+
+    const countBy = (items, key) => {
+      const counts = new Map();
+      items.forEach((i) => counts.set(key(i), (counts.get(key(i)) || 0) + 1));
+      return counts;
+    };
+    const unmatched = candidates.filter((t) => !adoptions.has(t));
+    const openTitleCounts = countBy(unmatched, title);
+    const available = todoistTodos.filter((h) => !claimed.has(h));
+    const todoTitleCounts = countBy(available, (h) => (h.text || "").trim());
+
+    for (const task of unmatched) {
+      const name = title(task);
+      if (!name) continue;
+      if (openTitleCounts.get(name) !== 1 || todoTitleCounts.get(name) !== 1) {
+        continue;
+      }
+      const habiticaTask = available.find(
+        (h) => (h.text || "").trim() === name,
+      );
+      adoptions.set(task, { habiticaTask, matchedBy: "title" });
+    }
+    return adoptions;
+  }
+
+  _differs(habiticaTask, wanted) {
+    return (
+      (habiticaTask.text || "").trim() !== wanted.text ||
+      habiticaTask.priority !== wanted.priority ||
+      habiticaDate(habiticaTask.date) !== wanted.date
+    );
+  }
+
+  // Habitica todos whose OpenTodo task is no longer open.
+  async _syncClosedTasks(openTasks, run) {
+    const openAliases = new Set(openTasks.map((t) => openTodoAlias(t.id)));
+    for (const [alias, habiticaTask] of run.owned) {
+      if (openAliases.has(alias)) continue;
+      const id = alias.slice(OPENTODO_PREFIX.length);
+
+      let task = run.tasksById.get(id);
+      if (!task) {
+        const found = await this._attempt(
+          `look up OpenTodo task ${id}`,
+          async () => {
+            task = await this.openTodo.getTask(id);
+          },
+          run,
+        );
+        if (!found) continue;
+      }
+
+      if (!task || this._isDeleted(task, run)) {
+        await this._attempt(
+          `delete Habitica todo "${habiticaTask.text}"`,
+          async () => {
+            this.logger.info(
+              `Deleting Habitica todo (deleted in OpenTodo): ${habiticaTask.text}`,
+            );
+            await this.habitica.deleteTask(habiticaTask._id);
+            run.summary.deleted++;
+          },
+          run,
+        );
+      } else if (task.completed_at) {
+        await this._attempt(
+          `score Habitica todo "${habiticaTask.text}"`,
+          async () => {
+            this.logger.info(
+              `Scoring Habitica todo (completed in OpenTodo): ${habiticaTask.text}`,
+            );
+            await this.habitica.scoreTask(habiticaTask._id);
+            run.scored.add(completionKey(task));
+            run.summary.scored++;
+          },
+          run,
+        );
+      } else {
+        // Still open, but no longer a plain todo (e.g. it became a subtask or
+        // recurring, or moved to an ignored project). Leave it alone.
+        this.logger.info(
+          `Leaving Habitica todo alone, its OpenTodo task is no longer synced: ${habiticaTask.text}`,
+        );
+      }
+    }
+  }
+
+  // Completions since the last run that _syncClosedTasks didn't cover:
+  // occurrences of recurring tasks, and tasks that never had a Habitica todo.
+  // Returns false if any of them failed.
+  async _syncCompletions(completions, run) {
+    let ok = true;
+    for (const task of completions) {
+      if (!task.completed_at || task.skipped || task.sample || task.habit) {
+        continue;
+      }
+      if (this._isDeleted(task, run)) continue;
+      const key = completionKey(task);
+      if (run.scored.has(key)) continue;
+
+      if (task.series_id || task.recurrence) {
+        const series = run.tasksById.get(String(task.series_id));
+        const name = title(series || task);
+        ok =
+          (await this._attempt(
+            `score the daily for "${name}"`,
+            async () => {
+              if (await this._scoreDaily(name, run)) {
+                run.summary.dailiesScored++;
+              }
+              run.scored.add(key);
+            },
+            run,
+          )) && ok;
+      } else if (
+        this._isTodo(task, run) &&
+        !run.owned.has(openTodoAlias(task.id))
+      ) {
+        const wanted = this._habiticaTodo(task, openTodoAlias(task.id));
+        ok =
+          (await this._attempt(
+            `create and score Habitica todo "${wanted.text}"`,
+            async () => {
+              this.logger.info(
+                `Creating and scoring Habitica todo (completed in OpenTodo before it was synced): ${wanted.text}`,
+              );
+              await this.habitica.createTask(wanted);
+              await this.habitica.scoreTask(wanted.alias);
+              run.scored.add(key);
+              run.summary.created++;
+              run.summary.scored++;
+            },
+            run,
+          )) && ok;
+      }
+    }
+    return ok;
+  }
+
+  // Scores the Habitica daily with this title, or the configured fallback
+  // task. Returns false if neither exists.
+  async _scoreDaily(name, run) {
+    const lower = name.toLowerCase();
+    const daily = run.dailies.find(
+      (d) => (d.text || "").toLowerCase().trim() === lower,
+    );
+    if (daily) {
+      this.logger.info(`Scoring Habitica daily: ${daily.text}`);
+      await this.habitica.scoreTask(daily._id);
+      return true;
+    }
+    if (this.unmatchedDailyTask) {
+      const fallback =
+        run.dailies.find((t) => t.text === this.unmatchedDailyTask) ||
+        run.habits.find((t) => t.text === this.unmatchedDailyTask);
+      if (fallback) {
+        this.logger.info(
+          `No Habitica daily called "${name}", scoring ${fallback.text}`,
+        );
+        await this.habitica.scoreTask(fallback._id);
+        return true;
+      }
+      this.logger.warn(
+        `Unmatched daily task not found in Habitica: ${this.unmatchedDailyTask}`,
+      );
+      return false;
+    }
+    this.logger.warn(
+      `Recurring OpenTodo task completed but no Habitica daily is called "${name}"`,
+    );
+    return false;
+  }
+};

@@ -114,6 +114,26 @@ describe("SyncScheduler", function () {
       });
     });
 
+    it("records each source's result", async function () {
+      this.scheduler.trigger("http");
+      this.ctl.calls[0].resolve({ todoist: { ok: true } });
+      await flush();
+      expect(this.scheduler.status().lastRun.sources).to.deep.equal({
+        todoist: { ok: true },
+      });
+
+      this.scheduler.trigger("http");
+      await this.ctl.settle(
+        1,
+        Object.assign(new Error("opentodo sync failed: down"), {
+          results: { opentodo: { ok: false, error: "down" } },
+        }),
+      );
+      expect(this.scheduler.status().lastRun.sources).to.deep.equal({
+        opentodo: { ok: false, error: "down" },
+      });
+    });
+
     it("records the last run's outcome", async function () {
       this.scheduler.trigger("http");
       await this.ctl.settle(0, new Error("boom"));

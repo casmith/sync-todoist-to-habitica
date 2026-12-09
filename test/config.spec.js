@@ -83,10 +83,111 @@ describe("config", function () {
     });
 
     it("throws when config.json is missing required fields", function () {
-      this.writeConfig({ habitica: { apiUser: "u" } });
+      this.writeConfig({ habitica: { apiUser: "u" }, todoist: {} });
       expect(() => loadConfig(this.dir, this.logger, {})).to.throw(
         /missing habitica.apiKey, todoist.token/,
       );
+    });
+
+    it("throws when config.json has no task source", function () {
+      this.writeConfig({ habitica: { apiUser: "u", apiKey: "k" } });
+      expect(() => loadConfig(this.dir, this.logger, {})).to.throw(
+        /no task source configured/,
+      );
+    });
+
+    describe("opentodo", function () {
+      const OPENTODO_ENV = {
+        HABITICA_API_USER: "u",
+        HABITICA_API_KEY: "k",
+        OPENTODO_URL: "https://todo.example.com/",
+        OPENTODO_API_TOKEN: "ot_token",
+      };
+
+      it("can be the only source, from environment variables", function () {
+        const config = loadConfig(this.dir, this.logger, OPENTODO_ENV);
+        expect(config.todoist).to.be.undefined;
+        expect(config.opentodo).to.deep.equal({
+          url: "https://todo.example.com",
+          token: "ot_token",
+          ignoreProjects: [],
+          unmatchedDailyTask: undefined,
+          dryRun: false,
+        });
+      });
+
+      it("can be configured alongside Todoist", function () {
+        const config = loadConfig(this.dir, this.logger, {
+          ...OPENTODO_ENV,
+          TODOIST_API_TOKEN: "todoist",
+        });
+        expect(config.todoist.token).to.equal("todoist");
+        expect(config.opentodo.token).to.equal("ot_token");
+      });
+
+      it("can be the only source in config.json", function () {
+        this.writeConfig({
+          habitica: { apiUser: "u", apiKey: "k" },
+          opentodo: {
+            url: "http://opentodo.default.svc.cluster.local:8080",
+            token: "t",
+            ignoreProjects: ["Someday"],
+            dryRun: true,
+          },
+        });
+        const config = loadConfig(this.dir, this.logger, {});
+        expect(config.opentodo).to.include({
+          url: "http://opentodo.default.svc.cluster.local:8080",
+          dryRun: true,
+        });
+        expect(config.opentodo.ignoreProjects).to.deep.equal(["Someday"]);
+      });
+
+      it("reads optional settings from environment variables", function () {
+        const config = loadConfig(this.dir, this.logger, {
+          ...OPENTODO_ENV,
+          OPENTODO_DRY_RUN: "true",
+          OPENTODO_UNMATCHED_DAILY_TASK: "Fallback",
+        });
+        expect(config.opentodo.dryRun).to.be.true;
+        expect(config.opentodo.unmatchedDailyTask).to.equal("Fallback");
+      });
+
+      it("requires both the URL and the token", function () {
+        expect(() =>
+          loadConfig(this.dir, this.logger, {
+            ...OPENTODO_ENV,
+            OPENTODO_API_TOKEN: "",
+          }),
+        ).to.throw(/missing opentodo.token/);
+      });
+
+      it("requires an http(s) URL", function () {
+        expect(() =>
+          loadConfig(this.dir, this.logger, {
+            ...OPENTODO_ENV,
+            OPENTODO_URL: "todo.example.com",
+          }),
+        ).to.throw(/opentodo.url is not an http\(s\) URL/);
+      });
+
+      it("rejects an invalid OPENTODO_DRY_RUN", function () {
+        expect(() =>
+          loadConfig(this.dir, this.logger, {
+            ...OPENTODO_ENV,
+            OPENTODO_DRY_RUN: "maybe",
+          }),
+        ).to.throw(/Invalid OPENTODO_DRY_RUN/);
+      });
+
+      it("requires Habitica credentials", function () {
+        expect(() =>
+          loadConfig(this.dir, this.logger, {
+            OPENTODO_URL: "https://todo.example.com",
+            OPENTODO_API_TOKEN: "t",
+          }),
+        ).to.throw(/missing habitica.apiUser, habitica.apiKey/);
+      });
     });
 
     it("defaults ignoreProjects to an empty list", function () {

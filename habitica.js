@@ -128,8 +128,8 @@ module.exports = class Habitica {
     return await this.listTasks("dailys");
   }
 
-  async scoreTask(taskId) {
-    return await this.post(`/tasks/${taskId}/score/up`);
+  async scoreTask(taskId, direction = "up") {
+    return await this.post(`/tasks/${taskId}/score/${direction}`);
   }
 
   async createChecklistItem(taskId, text) {

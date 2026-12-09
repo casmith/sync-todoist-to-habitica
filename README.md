@@ -131,26 +131,28 @@ will pick up their changes anyway.
 
 ### Settings
 
-| Environment variable    | Default    | Description                                                                                                                    |
-| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `MODE`                  | `once`     | `once` or `daemon`. Passing `--daemon` also selects daemon mode.                                                               |
-| `SYNC_TRIGGER_TOKEN`    | (required) | Bearer token for `POST /sync` and `GET /status`. At least 32 characters. The daemon refuses to start without it.               |
-| `TODOIST_CLIENT_SECRET` | (unset)    | Client secret of your Todoist app, used to verify webhook signatures. The webhook endpoint only exists when this is set.       |
-| `SYNC_INTERVAL_MINUTES` | (unset)    | Sync automatically when this many minutes have passed since the last sync finished (whatever triggered it). Unset disables it. |
-| `SYNC_ON_START`         | `true`     | Run a sync on startup, to pick up changes made while the daemon was down.                                                      |
-| `PORT`                  | `8080`     | Port to listen on.                                                                                                             |
+| Environment variable      | Default    | Description                                                                                                                    |
+| ------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `MODE`                    | `once`     | `once` or `daemon`. Passing `--daemon` also selects daemon mode.                                                               |
+| `SYNC_TRIGGER_TOKEN`      | (required) | Bearer token for `POST /sync` and `GET /status`. At least 32 characters. The daemon refuses to start without it.               |
+| `TODOIST_CLIENT_SECRET`   | (unset)    | Client secret of your Todoist app, used to verify webhook signatures. The webhook endpoint only exists when this is set.       |
+| `OPENTODO_WEBHOOK_SECRET` | (unset)    | Secret (`whsec_…`) of your OpenTodo webhook, used to verify its signatures. The webhook endpoint only exists when this is set. |
+| `SYNC_INTERVAL_MINUTES`   | (unset)    | Sync automatically when this many minutes have passed since the last sync finished (whatever triggered it). Unset disables it. |
+| `SYNC_ON_START`           | `true`     | Run a sync on startup, to pick up changes made while the daemon was down.                                                      |
+| `PORT`                    | `8080`     | Port to listen on.                                                                                                             |
 
 The usual configuration (`config.json` or the `HABITICA_*` / `TODOIST_*`
 variables above) applies in daemon mode too.
 
 ### Endpoints
 
-| Endpoint                 | Auth                   | Description                                                                               |
-| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------------- |
-| `POST /sync`             | `Bearer` token         | Request a sync. Responds `202` with `{"result": "started" \| "queued" \| "coalesced"}`.   |
-| `POST /webhooks/todoist` | Todoist HMAC signature | Request a sync from a Todoist webhook. `404` unless `TODOIST_CLIENT_SECRET` is set.       |
-| `GET /status`            | `Bearer` token         | Scheduler state, trigger counts, the last run's outcome, and the next interval sync time. |
-| `GET /healthz`           | none                   | Liveness check. Never triggers a sync.                                                    |
+| Endpoint                  | Auth                    | Description                                                                               |
+| ------------------------- | ----------------------- | ----------------------------------------------------------------------------------------- |
+| `POST /sync`              | `Bearer` token          | Request a sync. Responds `202` with `{"result": "started" \| "queued" \| "coalesced"}`.   |
+| `POST /webhooks/todoist`  | Todoist HMAC signature  | Request a sync from a Todoist webhook. `404` unless `TODOIST_CLIENT_SECRET` is set.       |
+| `POST /webhooks/opentodo` | OpenTodo HMAC signature | Request a sync from an OpenTodo webhook. `404` unless `OPENTODO_WEBHOOK_SECRET` is set.   |
+| `GET /status`             | `Bearer` token          | Scheduler state, trigger counts, the last run's outcome, and the next interval sync time. |
+| `GET /healthz`            | none                    | Liveness check. Never triggers a sync.                                                    |
 
 Requests return immediately; they don't wait for the sync to finish. Every
 accepted trigger gets a `202`, including ignored ones, so callers such as cron
@@ -185,6 +187,31 @@ requests with a missing or invalid signature are rejected with `401`.
 Todoist sends a separate webhook for each change, so bursts (e.g. completing
 a task with subtasks) collapse into at most two syncs.
 
+### OpenTodo webhooks
+
+1. In OpenTodo, go to Settings → Integrations → Webhooks and choose
+   **Add webhook**.
+2. Set the target URL to `http(s)://<your-host>/webhooks/opentodo` and select
+   the `task.*` and `project.*` events, plus `import.completed` and
+   `import.undone` (imports don't send task events, only these).
+3. Copy the `whsec_…` secret (it's shown only once) into
+   `OPENTODO_WEBHOOK_SECRET`.
+4. Use **Send test** to check it: the daemon answers the `ping` without
+   syncing, and logs `OpenTodo webhook received: ping`.
+
+OpenTodo signs each delivery with an HMAC-SHA256 of its timestamp and body,
+keyed with the secret. Requests with a missing or invalid signature, or a
+timestamp more than five minutes away from the daemon's clock, are rejected
+with `401` (OpenTodo retries failed deliveries, re-signing each one). Other
+events, such as comments and notes, are acknowledged with `202` and
+`{"result": "ignored"}` without syncing.
+
+If OpenTodo reaches the daemon on a private address, such as a Kubernetes
+service in the same cluster, its owner has to switch on **Allow private
+network targets** in the same settings page (or set
+`OPENTODO_WEBHOOKS_ALLOW_PRIVATE=true` on OpenTodo's first start); OpenTodo
+refuses private targets by default.
+
 ### Running in Kubernetes
 
 A typical setup:
@@ -194,13 +221,17 @@ A typical setup:
   `lastRun.json`, so only one pod should run at a time.
 - **Persistent volume** mounted at `CONFIG_DIR`, so `lastRun.json` survives
   restarts. Set `LOG_FILE=off` to log to stdout only.
-- **Secrets** for `SYNC_TRIGGER_TOKEN`, `TODOIST_CLIENT_SECRET`, and the
-  Habitica/Todoist credentials, passed as environment variables.
+- **Secrets** for `SYNC_TRIGGER_TOKEN`, `TODOIST_CLIENT_SECRET`,
+  `OPENTODO_WEBHOOK_SECRET`, and the Habitica/Todoist/OpenTodo credentials,
+  passed as environment variables.
 - **Probes**: liveness and readiness on `GET /healthz`.
 - **Service** (ClusterIP) on port 8080.
 - **Ingress**: if you use Todoist webhooks, expose **only** the
   `/webhooks/todoist` path publicly, and only with `TODOIST_CLIENT_SECRET` set.
-  Keep `/sync` and `/status` reachable only from inside the cluster.
+  Keep `/sync` and `/status` reachable only from inside the cluster. If
+  OpenTodo runs in the same cluster, point its webhook at the service
+  (`http://<service>.<namespace>.svc.cluster.local:8080/webhooks/opentodo`)
+  and nothing needs to be exposed for it.
 
 For scheduled syncs, either:
 

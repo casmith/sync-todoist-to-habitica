@@ -291,6 +291,7 @@ describe("loadDaemonOptions()", function () {
       port: 8080,
       triggerToken: TOKEN,
       todoistClientSecret: null,
+      openTodoWebhookSecret: null,
       syncIntervalMs: 0,
       syncOnStart: true,
     });
@@ -302,6 +303,7 @@ describe("loadDaemonOptions()", function () {
         SYNC_TRIGGER_TOKEN: TOKEN,
         PORT: "3000",
         TODOIST_CLIENT_SECRET: "secret",
+        OPENTODO_WEBHOOK_SECRET: "whsec_x",
         SYNC_INTERVAL_MINUTES: "15",
         SYNC_ON_START: "false",
       }),
@@ -309,6 +311,7 @@ describe("loadDaemonOptions()", function () {
       port: 3000,
       triggerToken: TOKEN,
       todoistClientSecret: "secret",
+      openTodoWebhookSecret: "whsec_x",
       syncIntervalMs: 15 * 60 * 1000,
       syncOnStart: false,
     });

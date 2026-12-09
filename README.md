@@ -136,6 +136,11 @@ in Todoist while the sync wasn't running, or after a sync token reset). On every
 run, any habitica task whose alias does not match a current Todoist task is
 logged as a warning so you can review it.
 
+Only tasks created by this sync are considered. Their alias is the Todoist task
+ID, which contains only letters and digits. Habitica tasks without an alias, or
+with an alias containing other characters (for example one you set by hand,
+like `morning-run`), are never treated as orphans.
+
 To automatically act on orphans, set `habiticaOrphanAction` in `config.json` or
 the `HABITICA_ORPHAN_ACTION` environment variable to one of:
 

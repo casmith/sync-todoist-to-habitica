@@ -463,7 +463,7 @@ describe("sync", function () {
 
     it("logs a warning for orphaned tasks", async function () {
       const config = makeConfig(
-        [{ _id: "h1", alias: "missing-todoist-id", text: "Orphan" }],
+        [{ _id: "h1", alias: "MissingTodoistId", text: "Orphan" }],
         {},
       );
       await this.sync.handleOrphanedTasks(config);
@@ -482,8 +482,8 @@ describe("sync", function () {
 
     it("does not flag habitica tasks whose alias matches a todoist task", async function () {
       const config = makeConfig(
-        [{ _id: "h1", alias: "todo-1", text: "Existing" }],
-        { "todo-1": { id: "todo-1" } },
+        [{ _id: "h1", alias: "6f92FmPq24QVvmQf", text: "Existing" }],
+        { "6f92FmPq24QVvmQf": { id: "6f92FmPq24QVvmQf" } },
       );
       await this.sync.handleOrphanedTasks(config);
       expect(
@@ -646,6 +646,87 @@ describe("sync", function () {
       const task = this.habitica.getTask("h1");
       expect(task).to.exist;
       expect(task.checked).to.be.undefined;
+    });
+  });
+
+  describe("alias ownership", function () {
+    const openTodoTask = () => ({
+      _id: "h-ot",
+      alias: "ot-0193a3c2-7b1e-7c4d-9f2a-5e6b7c8d9e0f",
+      text: "From OpenTodo",
+      checklist: [{ id: "c1", text: "[6f92FmPq24QVvmQf] subtask" }],
+    });
+    const handSetAliasTask = () => ({
+      _id: "h-hand",
+      alias: "morning-run",
+      text: "Set up by hand",
+      checklist: [],
+    });
+
+    it("never treats tasks from other sources as orphans, even with action 'delete'", async function () {
+      this.habitica.tasks.push(openTodoTask(), handSetAliasTask());
+      const config = {
+        habiticaTasks: this.habitica.tasks.slice(),
+        todoistLookup: {},
+        habiticaOrphanAction: "delete",
+        habiticaLegacyOrphanAction: "delete",
+      };
+      await this.sync.handleOrphanedTasks(config);
+      expect(this.habitica.getTask("h-ot")).to.exist;
+      expect(this.habitica.getTask("h-hand")).to.exist;
+      expect(
+        this.logger.warns.some((m) => m.includes("Orphaned habitica task")),
+      ).to.be.false;
+    });
+
+    it("still deletes its own orphans alongside tasks from other sources", async function () {
+      this.habitica.tasks.push(openTodoTask(), {
+        _id: "h-todoist",
+        alias: "6f92FmPq24QVvmQf",
+        text: "Gone from Todoist",
+        checklist: [],
+      });
+      const config = {
+        habiticaTasks: this.habitica.tasks.slice(),
+        todoistLookup: {},
+        habiticaOrphanAction: "delete",
+      };
+      await this.sync.handleOrphanedTasks(config);
+      expect(this.habitica.getTask("h-todoist")).to.be.undefined;
+      expect(this.habitica.getTask("h-ot")).to.exist;
+    });
+
+    it("does not migrate tasks from other sources as legacy aliases", async function () {
+      const task = { _id: "h-num", alias: "ot-12345", text: "same title" };
+      this.habitica.updateTaskAlias = sinon.stub().resolves();
+      const config = {
+        habiticaTasks: [task],
+        aliases: { "ot-12345": "h-num" },
+        todoistLookup: {
+          NewTodoistId0001: { id: "NewTodoistId0001", content: "same title" },
+        },
+      };
+      await this.sync.migrateLegacyAliases(config);
+      expect(this.habitica.updateTaskAlias.called).to.be.false;
+      expect(task.alias).to.equal("ot-12345");
+    });
+
+    it("does not delete checklist items of tasks from other sources when a todoist subtask is deleted", async function () {
+      this.habitica.tasks.push(openTodoTask());
+      this.habitica.deleteChecklistItem = sinon.stub().resolves();
+      this.habitica.deleteTask = sinon.stub().resolves();
+      const items = [
+        { id: "6f92FmPq24QVvmQf", content: "subtask", is_deleted: true },
+      ];
+      sinon
+        .stub(this.todoist, "sync")
+        .returns(Promise.resolve(syncDataFor(6, 0, items)));
+      sinon.stub(this.todoist, "listTasks").returns(Promise.resolve([]));
+
+      await this.sync.sync({});
+
+      expect(this.habitica.deleteChecklistItem.called).to.be.false;
+      expect(this.habitica.getTask("h-ot").checklist).to.have.length(1);
     });
   });
 

@@ -242,6 +242,20 @@ describe("OpenTodoSync", function () {
       expect(summary.updated).to.equal(0);
     });
 
+    it("leaves an unchanged todo without a due date alone", async function () {
+      this.habitica.addTodo({
+        alias: "ot-a",
+        text: "Task a",
+        priority: 0.1,
+        date: null,
+      });
+      this.openTodo.tasks.push(task("a"));
+      sinon.spy(this.habitica, "updateTask");
+      const { summary } = await this.run();
+      expect(this.habitica.updateTask.called).to.be.false;
+      expect(summary.updated).to.equal(0);
+    });
+
     it("reopens a completed todo when its task was reopened", async function () {
       this.habitica.addTodo({
         alias: "ot-a",

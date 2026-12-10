@@ -352,7 +352,9 @@ module.exports = class OpenTodoSync {
     return (
       (habiticaTask.text || "").trim() !== wanted.text ||
       habiticaTask.priority !== wanted.priority ||
-      habiticaDate(habiticaTask.date) !== wanted.date
+      // A todo without a due date has no date field, and Habitica returns
+      // null for one: both mean "no date".
+      habiticaDate(habiticaTask.date) !== habiticaDate(wanted.date)
     );
   }
 

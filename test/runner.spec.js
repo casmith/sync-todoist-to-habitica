@@ -129,6 +129,7 @@ describe("runner", function () {
       this.config.opentodo.ignoreProjects = ["Work"];
       this.config.opentodo.ignoreProjectIds = ["7"];
       this.config.opentodo.unmatchedDailyTask = "Fallback";
+      this.config.opentodo.unmatchedHabitTask = "Habit fallback";
       fs.writeFileSync(
         this.lastRunFile,
         JSON.stringify({ opentodo: { lastCompletionCheck: 5 } }),
@@ -142,6 +143,7 @@ describe("runner", function () {
       expect(sync.ignoreProjects).to.deep.equal(["Work"]);
       expect(sync.ignoreProjectIds).to.deep.equal(["7"]);
       expect(sync.unmatchedDailyTask).to.equal("Fallback");
+      expect(sync.unmatchedHabitTask).to.equal("Habit fallback");
     });
 
     it("runs Todoist, then OpenTodo, and saves both", async function () {

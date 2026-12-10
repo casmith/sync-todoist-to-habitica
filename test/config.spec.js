@@ -113,6 +113,7 @@ describe("config", function () {
           ignoreProjects: [],
           ignoreProjectIds: [],
           unmatchedDailyTask: undefined,
+          unmatchedHabitTask: undefined,
           dryRun: false,
         });
       });
@@ -149,7 +150,9 @@ describe("config", function () {
           ...OPENTODO_ENV,
           OPENTODO_DRY_RUN: "true",
           OPENTODO_UNMATCHED_DAILY_TASK: "Fallback",
+          OPENTODO_UNMATCHED_HABIT_TASK: "Habit fallback",
         });
+        expect(config.opentodo.unmatchedHabitTask).to.equal("Habit fallback");
         expect(config.opentodo.dryRun).to.be.true;
         expect(config.opentodo.unmatchedDailyTask).to.equal("Fallback");
       });

@@ -121,6 +121,8 @@ const loadConfig = (configDir, logger, env = process.env) => {
     ).map(String);
     config.opentodo.unmatchedDailyTask =
       config.opentodo.unmatchedDailyTask || env.OPENTODO_UNMATCHED_DAILY_TASK;
+    config.opentodo.unmatchedHabitTask =
+      config.opentodo.unmatchedHabitTask || env.OPENTODO_UNMATCHED_HABIT_TASK;
     config.opentodo.dryRun =
       config.opentodo.dryRun ??
       parseBoolean("OPENTODO_DRY_RUN", env.OPENTODO_DRY_RUN, false);

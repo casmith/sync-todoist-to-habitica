@@ -305,12 +305,20 @@ describe("OpenTodoSync", function () {
       expect(this.todo("ot-a")).to.be.undefined;
     });
 
-    it("leaves the todo alone when the task is open but no longer a plain todo", async function () {
-      this.openTodo.tasks.push(task("a", { parent_id: "b" }));
-      await this.run();
-      expect(this.todo("ot-a")).to.exist;
-      expect(this.todo("ot-a").scores).to.be.undefined;
-    });
+    for (const [kind, fields] of [
+      ["a habit", { habit: true, recurrence: "every day" }],
+      ["recurring", { recurrence: "every day" }],
+      ["a subtask", { parent_id: "b" }],
+    ]) {
+      it(`deletes the todo, without scoring it, when the task becomes ${kind}`, async function () {
+        this.openTodo.tasks.push(task("a", fields));
+        sinon.spy(this.habitica, "scoreTask");
+        const { summary } = await this.run();
+        expect(this.todo("ot-a")).to.be.undefined;
+        expect(this.habitica.scoreTask.called).to.be.false;
+        expect(summary.deleted).to.equal(1);
+      });
+    }
 
     it("deletes the todo, without scoring it, when its project becomes ignored", async function () {
       this.openTodo.projects.push({ id: "shop", name: "Shopping" });
@@ -333,6 +341,104 @@ describe("OpenTodoSync", function () {
       this.openTodo.tasks.push(task("a"));
       await this.run();
       expect(this.habitica.todos).to.have.length(4);
+    });
+  });
+
+  describe("habits", function () {
+    const SINCE = { lastCompletionCheck: NOW - HOUR };
+    const habit = (fields = {}) =>
+      task("h", {
+        title: "Process email",
+        recurrence: "every day",
+        habit: true,
+        ...fields,
+      });
+    const checkIn = (fields = {}) =>
+      task("h1", {
+        title: "Process email",
+        series_id: "h",
+        completed_at: NOW - 60000,
+        ...fields,
+      });
+    beforeEach(function () {
+      this.habitica.habits.push({
+        _id: "hab1",
+        type: "habit",
+        text: "process email ",
+      });
+      this.habitica.dailies.push({
+        _id: "d1",
+        type: "daily",
+        text: "Process email",
+      });
+      this.scores = (id) =>
+        [...this.habitica.habits, ...this.habitica.dailies].find(
+          (t) => t._id === id,
+        ).scores;
+    });
+
+    it("scores the Habitica habit with the same title, once", async function () {
+      this.openTodo.tasks.push(habit(), checkIn());
+      const first = await this.run(SINCE);
+      expect(this.scores("hab1")).to.deep.equal(["up"]);
+      expect(this.scores("d1")).to.be.undefined;
+      expect(first.summary.habitsScored).to.equal(1);
+      expect(this.habitica.todos).to.be.empty;
+
+      this.now = NOW + 5 * 60000;
+      await this.run(first.state);
+      expect(this.scores("hab1")).to.deep.equal(["up"]);
+    });
+
+    it("recognises a check-in flagged as a habit itself", async function () {
+      this.openTodo.tasks.push(checkIn({ habit: true }));
+      await this.run(SINCE);
+      expect(this.scores("hab1")).to.deep.equal(["up"]);
+    });
+
+    it("scores the daily with the same title when there's no such habit", async function () {
+      this.habitica.habits.length = 0;
+      this.openTodo.tasks.push(habit(), checkIn());
+      await this.run(SINCE);
+      expect(this.scores("d1")).to.deep.equal(["up"]);
+    });
+
+    it("counts the tiny version, but not a skip", async function () {
+      this.openTodo.tasks.push(
+        habit(),
+        checkIn({ tiny: true }),
+        checkIn({ id: "h2", skipped: true }),
+      );
+      const { summary } = await this.run(SINCE);
+      expect(this.scores("hab1")).to.deep.equal(["up"]);
+      expect(summary.habitsScored).to.equal(1);
+    });
+
+    it("scores the unmatched habit task when nothing has the title", async function () {
+      this.habitica.habits.push({ _id: "f", type: "habit", text: "Fallback" });
+      this.openTodo.tasks.push(habit({ title: "Meditate" }), checkIn());
+      await this.run(SINCE, { unmatchedHabitTask: "Fallback" });
+      expect(this.scores("f")).to.deep.equal(["up"]);
+    });
+
+    it("warns when nothing matches", async function () {
+      this.openTodo.tasks.push(habit({ title: "Meditate" }), checkIn());
+      const { summary } = await this.run(SINCE);
+      expect(summary.habitsScored).to.equal(0);
+      expect(this.logger.warns.some((m) => m.includes("Meditate"))).to.be.true;
+    });
+
+    it("warns when the unmatched habit task doesn't exist", async function () {
+      this.openTodo.tasks.push(habit({ title: "Meditate" }), checkIn());
+      await this.run(SINCE, { unmatchedHabitTask: "Missing" });
+      expect(this.logger.warns.some((m) => m.includes("Missing"))).to.be.true;
+    });
+
+    it("ignores habits in ignored projects", async function () {
+      this.openTodo.projects.push({ id: "p", name: "P" });
+      this.openTodo.tasks.push(habit({ project_id: "p" }), checkIn());
+      await this.run(SINCE, { ignoreProjectIds: ["p"] });
+      expect(this.scores("hab1")).to.be.undefined;
     });
   });
 

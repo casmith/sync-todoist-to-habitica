@@ -36,8 +36,19 @@ const completionTime = (key) => Number(key.slice(key.lastIndexOf(":") + 1));
  *   with the same title.
  * - A task created and completed between two runs is created and scored.
  *
- * Not synced (yet): subtasks, habits, start-guide samples.
+ * - Checking in on a habit scores the Habitica habit with the same title, or
+ *   failing that the daily with the same title.
+ * - A task that stops being a plain todo (becomes a habit, recurring or a
+ *   subtask) has its Habitica todo deleted.
+ *
+ * Not synced (yet): subtasks, start-guide samples.
  */
+// Habitica tasks are matched by title, ignoring case and surrounding spaces.
+const findByTitle = (tasks, name) => {
+  const wanted = name.toLowerCase().trim();
+  return tasks.find((t) => (t.text || "").toLowerCase().trim() === wanted);
+};
+
 module.exports = class OpenTodoSync {
   constructor(openTodo, habitica, logger, options = {}) {
     this.openTodo = openTodo;
@@ -46,6 +57,7 @@ module.exports = class OpenTodoSync {
     this.ignoreProjects = options.ignoreProjects || [];
     this.ignoreProjectIds = (options.ignoreProjectIds || []).map(String);
     this.unmatchedDailyTask = options.unmatchedDailyTask;
+    this.unmatchedHabitTask = options.unmatchedHabitTask;
     this.now = options.now || Date.now;
   }
 
@@ -92,6 +104,7 @@ module.exports = class OpenTodoSync {
         deleted: 0,
         reopened: 0,
         dailiesScored: 0,
+        habitsScored: 0,
         failed: 0,
       },
     };
@@ -400,10 +413,20 @@ module.exports = class OpenTodoSync {
           run,
         );
       } else {
-        // Still open, but no longer a plain todo (e.g. it became a subtask or
-        // recurring). Leave it alone.
-        this.logger.info(
-          `Leaving Habitica todo alone, its OpenTodo task is no longer synced: ${habiticaTask.text}`,
+        // Still open, but no longer a plain todo: it became a habit, a
+        // recurring task or a subtask (OpenTodo makes a habit from an existing
+        // task). The todo was only ever this sync's copy, so remove it rather
+        // than leave it behind; it comes back if the task becomes plain again.
+        await this._attempt(
+          `delete Habitica todo "${habiticaTask.text}"`,
+          async () => {
+            this.logger.info(
+              `Deleting Habitica todo (its OpenTodo task is no longer a plain todo): ${habiticaTask.text}`,
+            );
+            await this.habitica.deleteTask(habiticaTask._id);
+            run.summary.deleted++;
+          },
+          run,
         );
       }
     }
@@ -415,7 +438,7 @@ module.exports = class OpenTodoSync {
   async _syncCompletions(completions, run) {
     let ok = true;
     for (const task of completions) {
-      if (!task.completed_at || task.skipped || task.sample || task.habit) {
+      if (!task.completed_at || task.skipped || task.sample) {
         continue;
       }
       // An occurrence may not carry its series' project, so check both.
@@ -432,7 +455,22 @@ module.exports = class OpenTodoSync {
       const key = completionKey(task);
       if (run.scored.has(key)) continue;
 
-      if (task.series_id || task.recurrence) {
+      // A habit check-in is an occurrence record of a habit series. Accept the
+      // flag on either, since a record may not copy it from its series.
+      if (task.habit || series?.habit) {
+        const name = title(series || task);
+        ok =
+          (await this._attempt(
+            `score the habit "${name}"`,
+            async () => {
+              if (await this._scoreHabit(name, run)) {
+                run.summary.habitsScored++;
+              }
+              run.scored.add(key);
+            },
+            run,
+          )) && ok;
+      } else if (task.series_id || task.recurrence) {
         const name = title(series || task);
         ok =
           (await this._attempt(
@@ -470,13 +508,44 @@ module.exports = class OpenTodoSync {
     return ok;
   }
 
+  // Scores the Habitica habit with this title, else the daily with this
+  // title, else the configured fallback. Returns false if none exists.
+  async _scoreHabit(name, run) {
+    const match =
+      findByTitle(run.habits, name) || findByTitle(run.dailies, name);
+    if (match) {
+      this.logger.info(
+        `Scoring Habitica ${match.type || "task"}: ${match.text}`,
+      );
+      await this.habitica.scoreTask(match._id);
+      return true;
+    }
+    if (this.unmatchedHabitTask) {
+      const fallback =
+        run.habits.find((t) => t.text === this.unmatchedHabitTask) ||
+        run.dailies.find((t) => t.text === this.unmatchedHabitTask);
+      if (fallback) {
+        this.logger.info(
+          `No Habitica habit or daily called "${name}", scoring ${fallback.text}`,
+        );
+        await this.habitica.scoreTask(fallback._id);
+        return true;
+      }
+      this.logger.warn(
+        `Unmatched habit task not found in Habitica: ${this.unmatchedHabitTask}`,
+      );
+      return false;
+    }
+    this.logger.warn(
+      `OpenTodo habit checked in but no Habitica habit or daily is called "${name}"`,
+    );
+    return false;
+  }
+
   // Scores the Habitica daily with this title, or the configured fallback
   // task. Returns false if neither exists.
   async _scoreDaily(name, run) {
-    const lower = name.toLowerCase();
-    const daily = run.dailies.find(
-      (d) => (d.text || "").toLowerCase().trim() === lower,
-    );
+    const daily = findByTitle(run.dailies, name);
     if (daily) {
       this.logger.info(`Scoring Habitica daily: ${daily.text}`);
       await this.habitica.scoreTask(daily._id);

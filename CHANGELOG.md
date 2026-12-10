@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.4.0...todoist-habitica-v1.5.0) (2026-12-10)
+
+
+### Features
+
+* score Habitica habits from OpenTodo habit check-ins ([#207](https://github.com/casmith/sync-todoist-to-habitica/issues/207)) ([3974de7](https://github.com/casmith/sync-todoist-to-habitica/commit/3974de7cb356741050d11c0950dc9f65c24db93d))
+
+
+### Bug Fixes
+
+* **deps:** bump axios from 1.20.0 to 1.21.0 ([#196](https://github.com/casmith/sync-todoist-to-habitica/issues/196)) ([3c5a114](https://github.com/casmith/sync-todoist-to-habitica/commit/3c5a114e5472d3a64555dd3aaf07ee97c4e1f165))
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 ([#198](https://github.com/casmith/sync-todoist-to-habitica/issues/198)) ([3082a33](https://github.com/casmith/sync-todoist-to-habitica/commit/3082a333cc697319d540e8b0b6b34c339dcdf97d))
+* **deps:** bump follow-redirects from 1.16.1 to 1.16.3 ([#200](https://github.com/casmith/sync-todoist-to-habitica/issues/200)) ([45f077b](https://github.com/casmith/sync-todoist-to-habitica/commit/45f077bfe15c036d22a51ae73e1b99b5695fb068))
+* **deps:** bump moment from 2.30.1 to 2.31.0 ([#191](https://github.com/casmith/sync-todoist-to-habitica/issues/191)) ([ba6c2b2](https://github.com/casmith/sync-todoist-to-habitica/commit/ba6c2b26f3944b01822a7a184f86b327ef63494a))
+
 ## [1.4.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.3.1...todoist-habitica-v1.4.0) (2026-12-09)
 
 

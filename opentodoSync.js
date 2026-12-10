@@ -21,6 +21,18 @@ const title = (task) => (task.title || "").trim();
 const habiticaDate = (date) => (date ? String(date).slice(0, 10) : null);
 const completionKey = (task) => `${task.id}:${task.completed_at}`;
 const completionTime = (key) => Number(key.slice(key.lastIndexOf(":") + 1));
+const checklistItem = (item) => ({
+  id: item.id,
+  text: (item.text || "").trim(),
+  completed: !!item.completed,
+});
+const sameChecklist = (a = [], b = []) =>
+  a.length === b.length &&
+  a.every((item, i) => {
+    const x = checklistItem(item);
+    const y = checklistItem(b[i]);
+    return x.id === y.id && x.text === y.text && x.completed === y.completed;
+  });
 
 /**
  * Syncs OpenTodo tasks to Habitica by comparing full snapshots, so it needs
@@ -40,8 +52,12 @@ const completionTime = (key) => Number(key.slice(key.lastIndexOf(":") + 1));
  *   failing that the daily with the same title.
  * - A task that stops being a plain todo (becomes a habit, recurring or a
  *   subtask) has its Habitica todo deleted.
+ * - Subtasks become checklist items on their top-level task's todo, in
+ *   OpenTodo's order and checked off when completed. The checklist mirrors
+ *   OpenTodo: each item's ID is its subtask's ID, and items added or checked
+ *   off in Habitica are reset on the next change to that todo.
  *
- * Not synced (yet): subtasks, start-guide samples.
+ * Not synced: start-guide samples.
  */
 // Habitica tasks are matched by title, ignoring case and surrounding spaces.
 const findByTitle = (tasks, name) => {
@@ -85,6 +101,7 @@ module.exports = class OpenTodoSync {
 
     const run = {
       tasksById: new Map(tasks.map((t) => [String(t.id), t])),
+      childrenByParent: new Map(),
       deletedProjects: new Set(
         projects.filter((p) => p.deleted_at).map((p) => String(p.id)),
       ),
@@ -108,6 +125,15 @@ module.exports = class OpenTodoSync {
         failed: 0,
       },
     };
+
+    for (const t of tasks) {
+      if (!t.parent_id) continue;
+      const parentId = String(t.parent_id);
+      if (!run.childrenByParent.has(parentId)) {
+        run.childrenByParent.set(parentId, []);
+      }
+      run.childrenByParent.get(parentId).push(t);
+    }
 
     const openTasks = tasks.filter(
       (t) =>
@@ -185,17 +211,49 @@ module.exports = class OpenTodoSync {
     return ids;
   }
 
-  _habiticaTodo(task, alias) {
+  _habiticaTodo(task, alias, run) {
     const todo = {
       type: "todo",
       text: title(task),
       alias,
       priority: PRIORITY_MAP[task.priority] ?? DEFAULT_PRIORITY,
+      checklist: this._checklist(task, run),
     };
     if (task.due?.date) {
       todo.date = task.due.date;
     }
     return todo;
+  }
+
+  // The task's subtasks, and theirs, as Habitica checklist items in
+  // OpenTodo's order. Habitica keeps the IDs it's given when a whole
+  // checklist is set, so each item is identified by its subtask's ID.
+  _checklist(task, run, seen = new Set()) {
+    seen.add(String(task.id));
+    const children = (run.childrenByParent.get(String(task.id)) || [])
+      .filter(
+        (t) =>
+          !seen.has(String(t.id)) &&
+          !t.sample &&
+          !t.habit &&
+          !t.skipped &&
+          !t.recurrence &&
+          !t.series_id &&
+          !this._isDeleted(t, run),
+      )
+      .sort(
+        (a, b) =>
+          (a.position ?? 0) - (b.position ?? 0) ||
+          (a.created_at ?? 0) - (b.created_at ?? 0),
+      );
+    return children.flatMap((child) => [
+      {
+        id: String(child.id),
+        text: title(child),
+        completed: !!child.completed_at,
+      },
+      ...this._checklist(child, run, seen),
+    ]);
   }
 
   // The update for an existing Habitica todo. A removed due date has to be
@@ -226,7 +284,7 @@ module.exports = class OpenTodoSync {
 
     for (const task of openTasks) {
       const alias = openTodoAlias(task.id);
-      const wanted = this._habiticaTodo(task, alias);
+      const wanted = this._habiticaTodo(task, alias, run);
       const existing = run.owned.get(alias);
       const adoption = adoptions.get(task);
 
@@ -352,7 +410,10 @@ module.exports = class OpenTodoSync {
     return (
       (habiticaTask.text || "").trim() !== wanted.text ||
       habiticaTask.priority !== wanted.priority ||
-      habiticaDate(habiticaTask.date) !== wanted.date
+      // A todo without a due date has no date field, and Habitica returns
+      // null for one: both mean "no date".
+      habiticaDate(habiticaTask.date) !== habiticaDate(wanted.date) ||
+      !sameChecklist(habiticaTask.checklist, wanted.checklist)
     );
   }
 
@@ -487,7 +548,7 @@ module.exports = class OpenTodoSync {
         this._isTodo(task, run) &&
         !run.owned.has(openTodoAlias(task.id))
       ) {
-        const wanted = this._habiticaTodo(task, openTodoAlias(task.id));
+        const wanted = this._habiticaTodo(task, openTodoAlias(task.id), run);
         ok =
           (await this._attempt(
             `create and score Habitica todo "${wanted.text}"`,

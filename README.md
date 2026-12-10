@@ -90,7 +90,11 @@ the next sync.
   task, or you add a repeat rule or make it a subtask) has its Habitica todo
   deleted, without scoring it. It comes back if the task becomes a one-off
   again.
-- Not synced yet: subtasks.
+- **Subtasks** become checklist items on their top-level task's Habitica todo,
+  in OpenTodo's order (nested subtasks follow their parent), and are checked
+  off when completed. Completing a subtask doesn't score anything by itself.
+  The checklist mirrors OpenTodo, so items you add or check off in Habitica
+  are reset the next time that task's subtasks change.
 
 Each sync compares the current OpenTodo tasks with Habitica, so a missed run
 or webhook is caught up on the next one. The first sync doesn't score tasks

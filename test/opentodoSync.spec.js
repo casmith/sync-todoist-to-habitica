@@ -358,6 +358,137 @@ describe("OpenTodoSync", function () {
     });
   });
 
+  describe("subtasks", function () {
+    const items = (todo) =>
+      todo.checklist.map((i) => `${i.text}${i.completed ? " (done)" : ""}`);
+
+    it("adds subtasks as checklist items, in OpenTodo's order", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s2", { parent_id: "parent", title: "Second", position: 2 }),
+        task("s1", { parent_id: "parent", title: "First", position: 1 }),
+      );
+      const { summary } = await this.run();
+      const todo = this.todo("ot-parent");
+      expect(todo.checklist).to.deep.equal([
+        { id: "s1", text: "First", completed: false },
+        { id: "s2", text: "Second", completed: false },
+      ]);
+      expect(this.habitica.todos).to.have.length(1);
+      expect(summary.created).to.equal(1);
+    });
+
+    it("adds nested subtasks under their subtask", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "One", position: 1 }),
+        task("s2", { parent_id: "parent", title: "Two", position: 2 }),
+        task("s1a", { parent_id: "s1", title: "One A", position: 1 }),
+      );
+      await this.run();
+      expect(items(this.todo("ot-parent"))).to.deep.equal([
+        "One",
+        "One A",
+        "Two",
+      ]);
+    });
+
+    it("checks off completed subtasks and leaves out deleted and recurring ones", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("done", { parent_id: "parent", completed_at: NOW - HOUR }),
+        task("gone", { parent_id: "parent", deleted_at: NOW - HOUR }),
+        task("gone-child", { parent_id: "gone" }),
+        task("repeats", { parent_id: "parent", recurrence: "every day" }),
+        task("occurrence", { parent_id: "parent", series_id: "repeats" }),
+      );
+      await this.run();
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task done (done)"]);
+    });
+
+    it("updates the checklist when subtasks change, and only then", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "First" }),
+      );
+      await this.run();
+      sinon.spy(this.habitica, "updateTask");
+      const unchanged = await this.run();
+      expect(unchanged.summary.updated).to.equal(0);
+
+      this.openTodo.tasks[1].completed_at = NOW;
+      this.openTodo.tasks.push(
+        task("s2", { parent_id: "parent", title: "Second", position: 5 }),
+      );
+      const { summary } = await this.run();
+      expect(summary.updated).to.equal(1);
+      expect(items(this.todo("ot-parent"))).to.deep.equal([
+        "First (done)",
+        "Second",
+      ]);
+    });
+
+    it("resets checklist items changed in Habitica when the todo is updated", async function () {
+      this.habitica.addTodo({
+        alias: "ot-parent",
+        text: "Task parent",
+        priority: 0.1,
+        checklist: [
+          { id: "s1", text: "First", completed: true },
+          { id: "manual", text: "Added in Habitica", completed: false },
+        ],
+      });
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "First" }),
+      );
+      await this.run();
+      expect(this.todo("ot-parent").checklist).to.deep.equal([
+        { id: "s1", text: "First", completed: false },
+      ]);
+    });
+
+    it("doesn't score anything when a subtask is completed", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent" }),
+      );
+      const first = await this.run();
+      this.openTodo.tasks[1].completed_at = NOW + 1;
+      this.now = NOW + HOUR;
+      sinon.spy(this.habitica, "scoreTask");
+      await this.run(first.state);
+      expect(this.habitica.scoreTask.called).to.be.false;
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task s1 (done)"]);
+    });
+
+    it("moves a task's todo into its new parent's checklist when it becomes a subtask", async function () {
+      this.openTodo.tasks.push(task("parent"), task("child"));
+      await this.run();
+      this.openTodo.tasks[1].parent_id = "parent";
+      await this.run();
+      expect(this.todo("ot-child")).to.be.undefined;
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task child"]);
+    });
+
+    it("replaces the Todoist checklist of an adopted todo", async function () {
+      this.habitica.addTodo({
+        alias: "123",
+        text: "Task parent",
+        priority: 0.1,
+        checklist: [{ id: "x", text: "[456] Old subtask", completed: false }],
+      });
+      this.openTodo.tasks.push(
+        task("parent", { origin: { provider: "todoist", id: "123" } }),
+        task("s1", { parent_id: "parent", title: "Old subtask" }),
+      );
+      await this.run();
+      expect(this.todo("ot-parent").checklist).to.deep.equal([
+        { id: "s1", text: "Old subtask", completed: false },
+      ]);
+    });
+  });
+
   describe("habits", function () {
     const SINCE = { lastCompletionCheck: NOW - HOUR };
     const habit = (fields = {}) =>

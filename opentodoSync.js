@@ -569,6 +569,28 @@ module.exports = class OpenTodoSync {
     return ok;
   }
 
+  // Scores a Habitica task, treating a 401 as "already completed today".
+  // Habitica rejects scoring a daily/todo that is already completed today with
+  // a 401 ("sessionOutdated"); that is not a failure for us — the completion
+  // is recorded — so we log it and return false instead of throwing and
+  // retrying the same completion forever. Habits have no such guard. This 401
+  // cannot be an auth problem: the authenticated task listings are fetched
+  // before any scoring runs. Returns true if scored, false if already done.
+  async _scoreTask(task) {
+    try {
+      await this.habitica.scoreTask(task._id);
+      return true;
+    } catch (err) {
+      if (err.cause?.response?.status === 401) {
+        this.logger.info(
+          `Habitica ${task.type || "task"} "${task.text}" is already completed today; skipping`,
+        );
+        return false;
+      }
+      throw err;
+    }
+  }
+
   // Scores the Habitica habit with this title, else the daily with this
   // title, else the configured fallback. Returns false if none exists.
   async _scoreHabit(name, run) {
@@ -578,8 +600,7 @@ module.exports = class OpenTodoSync {
       this.logger.info(
         `Scoring Habitica ${match.type || "task"}: ${match.text}`,
       );
-      await this.habitica.scoreTask(match._id);
-      return true;
+      return this._scoreTask(match);
     }
     if (this.unmatchedHabitTask) {
       const fallback =
@@ -589,8 +610,7 @@ module.exports = class OpenTodoSync {
         this.logger.info(
           `No Habitica habit or daily called "${name}", scoring ${fallback.text}`,
         );
-        await this.habitica.scoreTask(fallback._id);
-        return true;
+        return this._scoreTask(fallback);
       }
       this.logger.warn(
         `Unmatched habit task not found in Habitica: ${this.unmatchedHabitTask}`,
@@ -609,8 +629,7 @@ module.exports = class OpenTodoSync {
     const daily = findByTitle(run.dailies, name);
     if (daily) {
       this.logger.info(`Scoring Habitica daily: ${daily.text}`);
-      await this.habitica.scoreTask(daily._id);
-      return true;
+      return this._scoreTask(daily);
     }
     if (this.unmatchedDailyTask) {
       const fallback =
@@ -620,8 +639,7 @@ module.exports = class OpenTodoSync {
         this.logger.info(
           `No Habitica daily called "${name}", scoring ${fallback.text}`,
         );
-        await this.habitica.scoreTask(fallback._id);
-        return true;
+        return this._scoreTask(fallback);
       }
       this.logger.warn(
         `Unmatched daily task not found in Habitica: ${this.unmatchedDailyTask}`,

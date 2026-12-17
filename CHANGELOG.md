@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.6.0...todoist-habitica-v1.7.0) (2026-12-17)
+
+
+### Features
+
+* score Habitica daily goal from OpenTodo completions ([#214](https://github.com/casmith/sync-todoist-to-habitica/issues/214)) ([8b860d6](https://github.com/casmith/sync-todoist-to-habitica/commit/8b860d66ad9fc9b23a65780421a67032af5b55fa))
+
+
+### Bug Fixes
+
+* stop re-updating OpenTodo todos that have no due date ([#208](https://github.com/casmith/sync-todoist-to-habitica/issues/208)) ([df9fe03](https://github.com/casmith/sync-todoist-to-habitica/commit/df9fe032c2bc655a3c519bd86e85b339198f8259))
+
 ## [1.6.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.5.0...todoist-habitica-v1.6.0) (2026-12-10)
 
 

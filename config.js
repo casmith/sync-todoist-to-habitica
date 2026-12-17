@@ -126,6 +126,13 @@ const loadConfig = (configDir, logger, env = process.env) => {
     config.opentodo.dryRun =
       config.opentodo.dryRun ??
       parseBoolean("OPENTODO_DRY_RUN", env.OPENTODO_DRY_RUN, false);
+    // OpenTodo has no daily goal of its own (unlike Todoist), so it is
+    // configured here; 0 (the default) disables the check entirely.
+    config.opentodo.dailyGoal =
+      config.opentodo.dailyGoal ??
+      parseNumber("OPENTODO_DAILY_GOAL", env.OPENTODO_DAILY_GOAL, 0);
+    config.opentodo.dailyGoalTaskName =
+      config.opentodo.dailyGoalTaskName || env.OPENTODO_DAILY_GOAL_TASK_NAME;
   }
   config.dailyGoalTaskName =
     config.dailyGoalTaskName || env.DAILY_GOAL_TASK_NAME;
@@ -173,6 +180,19 @@ const parseBoolean = (name, value, defaultValue) => {
   if (["true", "1", "yes"].includes(normalized)) return true;
   if (["false", "0", "no"].includes(normalized)) return false;
   throw new Error(`Invalid ${name} "${value}": expected true or false`);
+};
+
+const parseNumber = (name, value, defaultValue) => {
+  if (value === undefined || value === "") {
+    return defaultValue;
+  }
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) {
+    throw new Error(
+      `Invalid ${name} "${value}": expected a whole number of 0 or more`,
+    );
+  }
+  return number;
 };
 
 /**

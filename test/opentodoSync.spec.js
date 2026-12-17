@@ -832,6 +832,36 @@ describe("OpenTodoSync", function () {
       expect(result.summary.failed).to.equal(1);
     });
 
+    it("treats a 401 on scoring as already completed, records it and moves on", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      // Habitica rejects scoring a daily that is already completed today with a
+      // 401 ("sessionOutdated"); habitica.js surfaces it with the axios error
+      // attached as `cause`.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/d1/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      const result = await this.run({ lastCompletionCheck: NOW - HOUR });
+      // Not a failure: the completion is recorded and the window advances, so
+      // the same completion is not retried forever.
+      expect(result.summary.failed).to.equal(0);
+      expect(result.state.scoredCompletions).to.deep.equal([
+        `s1:${NOW - 60000}`,
+      ]);
+      expect(result.state.lastCompletionCheck).to.equal(NOW);
+      expect(this.habitica.dailies[0].scores).to.be.undefined;
+      expect(this.logger.infos.some((m) => m.includes("already completed"))).to
+        .be.true;
+    });
+
     it("forgets scored completions once they fall out of the window", async function () {
       const state = {
         lastCompletionCheck: NOW - HOUR,
@@ -969,6 +999,21 @@ describe("OpenTodoSync", function () {
       const result = await this.run(undefined, { dailyGoal: 1 });
       expect(result.state.lastDailyGoal).to.be.undefined;
       expect(result.summary).to.include({ dailyGoalScored: 0, failed: 1 });
+    });
+
+    it("counts the day as reached when Habitica says the goal is already completed", async function () {
+      // A 401 means the goal task is already completed on Habitica today,
+      // e.g. because the user completed it manually. The goal counts as
+      // reached, so the day is remembered instead of retried forever.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/goal/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { dailyGoal: 1 });
+      expect(result.state.lastDailyGoal).to.equal(TODAY);
+      expect(result.summary).to.include({ dailyGoalScored: 0, failed: 0 });
     });
 
     it("skips the check when the day context can't be fetched", async function () {

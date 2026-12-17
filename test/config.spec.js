@@ -115,6 +115,8 @@ describe("config", function () {
           unmatchedDailyTask: undefined,
           unmatchedHabitTask: undefined,
           dryRun: false,
+          dailyGoal: 0,
+          dailyGoalTaskName: undefined,
         });
       });
 

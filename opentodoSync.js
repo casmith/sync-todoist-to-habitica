@@ -56,6 +56,9 @@ const sameChecklist = (a = [], b = []) =>
  *   OpenTodo's order and checked off when completed. The checklist mirrors
  *   OpenTodo: each item's ID is its subtask's ID, and items added or checked
  *   off in Habitica are reset on the next change to that todo.
+ * - With a daily goal configured, once that many tasks were completed on the
+ *   server's "today" (in the account's timezone), the configured Habitica
+ *   task is scored — at most once per day, like Todoist's daily goal.
  *
  * Not synced: start-guide samples.
  */
@@ -74,6 +77,9 @@ module.exports = class OpenTodoSync {
     this.ignoreProjectIds = (options.ignoreProjectIds || []).map(String);
     this.unmatchedDailyTask = options.unmatchedDailyTask;
     this.unmatchedHabitTask = options.unmatchedHabitTask;
+    this.dailyGoal = Number(options.dailyGoal) || 0;
+    this.dailyGoalTaskName =
+      options.dailyGoalTaskName || "OpenTodo: Daily Goal";
     this.now = options.now || Date.now;
   }
 
@@ -122,6 +128,7 @@ module.exports = class OpenTodoSync {
         reopened: 0,
         dailiesScored: 0,
         habitsScored: 0,
+        dailyGoalScored: 0,
         failed: 0,
       },
     };
@@ -142,6 +149,7 @@ module.exports = class OpenTodoSync {
     await this._syncOpenTasks(openTasks, run);
     await this._syncClosedTasks(openTasks, run);
     const completionsOk = await this._syncCompletions(completions, run);
+    const lastDailyGoal = await this._checkDailyGoal(tasks, run, state);
 
     // Only move the completion window forward when every completion was
     // handled, so a failed one is retried next run.
@@ -156,6 +164,9 @@ module.exports = class OpenTodoSync {
         (key) => completionTime(key) >= windowStart,
       ),
     };
+    if (lastDailyGoal) {
+      newState.lastDailyGoal = lastDailyGoal;
+    }
 
     this.logger.info(
       `OpenTodo sync done: ${JSON.stringify(run.summary)}` +
@@ -567,6 +578,109 @@ module.exports = class OpenTodoSync {
       }
     }
     return ok;
+  }
+
+  // Mirrors Todoist's daily goal: once at least `dailyGoal` tasks were
+  // completed on the server's "today" (in the account's timezone), score the
+  // configured Habitica task — at most once per day. Failures are logged,
+  // never abort the sync, and the day is only recorded once the task was
+  // scored, so a failed run retries on the next one. Returns the day to
+  // remember in state, or the previous value when nothing was scored.
+  async _checkDailyGoal(tasks, run, state) {
+    if (!(this.dailyGoal > 0)) return state.lastDailyGoal;
+
+    let context;
+    try {
+      context = await this.openTodo.getHabits();
+    } catch (err) {
+      this.logger.error("Failed to fetch the OpenTodo day context:", err);
+      return state.lastDailyGoal;
+    }
+    const today = context.today;
+    if (!today) {
+      this.logger.warn(
+        "OpenTodo daily goal: the server did not report today's date",
+      );
+      return state.lastDailyGoal;
+    }
+
+    const count = this._countCompletionsToday(
+      tasks,
+      run,
+      today,
+      context.timezone,
+    );
+    this.logger.info(
+      `OpenTodo daily goal: ${count} of ${this.dailyGoal} completions on ${today}`,
+    );
+    if (count < this.dailyGoal) return state.lastDailyGoal;
+    // Both sides are YYYY-MM-DD, so a string compare orders the days.
+    if (state.lastDailyGoal && today <= state.lastDailyGoal) {
+      return state.lastDailyGoal;
+    }
+
+    const match =
+      findByTitle(run.dailies, this.dailyGoalTaskName) ||
+      findByTitle(run.habits, this.dailyGoalTaskName);
+    if (!match) {
+      this.logger.warn(
+        `OpenTodo daily goal reached but no Habitica task is called "${this.dailyGoalTaskName}"`,
+      );
+      return state.lastDailyGoal;
+    }
+
+    const scored = await this._attempt(
+      `score the daily goal "${this.dailyGoalTaskName}"`,
+      async () => {
+        this.logger.info(
+          `Scoring Habitica daily goal (${count} OpenTodo completions on ${today}): ${match.text}`,
+        );
+        await this.habitica.scoreTask(match._id);
+        run.summary.dailyGoalScored++;
+      },
+      run,
+    );
+    return scored ? today : state.lastDailyGoal;
+  }
+
+  // Counts completions whose timestamp falls on `today` in the account's
+  // timezone. Plain todos, subtasks, recurring occurrences and habit
+  // check-ins all count; skipped, sample, deleted and ignored tasks don't.
+  // An occurrence may not carry its series' project, so check both.
+  _countCompletionsToday(tasks, run, today, timezone) {
+    const formatter = this._dayFormatter(timezone);
+    let count = 0;
+    for (const task of tasks) {
+      if (!task.completed_at || task.skipped || task.sample) continue;
+      const series = task.series_id
+        ? run.tasksById.get(String(task.series_id))
+        : undefined;
+      if (
+        this._isDeleted(task, run) ||
+        this._isIgnored(task, run) ||
+        (series && this._isIgnored(series, run))
+      ) {
+        continue;
+      }
+      if (formatter.format(new Date(task.completed_at)) === today) count++;
+    }
+    return count;
+  }
+
+  // Formats a timestamp as YYYY-MM-DD in the account's timezone. The API
+  // exposes no server offset, so an empty timezone means UTC.
+  _dayFormatter(timezone) {
+    const options = {
+      timeZone: timezone || "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    };
+    try {
+      return new Intl.DateTimeFormat("en-CA", options);
+    } catch {
+      return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "UTC" });
+    }
   }
 
   // Scores the Habitica habit with this title, else the daily with this

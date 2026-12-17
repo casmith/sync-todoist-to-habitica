@@ -824,6 +824,36 @@ describe("OpenTodoSync", function () {
       expect(result.summary.failed).to.equal(1);
     });
 
+    it("treats a 401 on scoring as already completed, records it and moves on", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      // Habitica rejects scoring a daily that is already completed today with a
+      // 401 ("sessionOutdated"); habitica.js surfaces it with the axios error
+      // attached as `cause`.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/d1/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      const result = await this.run({ lastCompletionCheck: NOW - HOUR });
+      // Not a failure: the completion is recorded and the window advances, so
+      // the same completion is not retried forever.
+      expect(result.summary.failed).to.equal(0);
+      expect(result.state.scoredCompletions).to.deep.equal([
+        `s1:${NOW - 60000}`,
+      ]);
+      expect(result.state.lastCompletionCheck).to.equal(NOW);
+      expect(this.habitica.dailies[0].scores).to.be.undefined;
+      expect(this.logger.infos.some((m) => m.includes("already completed"))).to
+        .be.true;
+    });
+
     it("forgets scored completions once they fall out of the window", async function () {
       const state = {
         lastCompletionCheck: NOW - HOUR,

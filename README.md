@@ -49,15 +49,17 @@ the sync never writes to OpenTodo.
 }
 ```
 
-| `config.json`                 | Environment variable            | Description                                                                                       |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `opentodo.url`                | `OPENTODO_URL`                  | Your OpenTodo instance, e.g. `https://todo.example.com`.                                          |
-| `opentodo.token`              | `OPENTODO_API_TOKEN`            | API token with Read access.                                                                       |
-| `opentodo.ignoreProjects`     |                                 | Names of OpenTodo projects whose tasks aren't synced.                                             |
-| `opentodo.ignoreProjectIds`   | `OPENTODO_IGNORE_PROJECT_IDS`   | IDs of OpenTodo projects whose tasks aren't synced (comma-separated in the env var).              |
-| `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK` | Habitica daily or habit to score when a recurring task has no daily with the same name.           |
-| `opentodo.unmatchedHabitTask` | `OPENTODO_UNMATCHED_HABIT_TASK` | Habitica habit or daily to score when an OpenTodo habit has no habit or daily with the same name. |
-| `opentodo.dryRun`             | `OPENTODO_DRY_RUN`              | `true` to log what would change in Habitica without changing it (see below).                      |
+| `config.json`                 | Environment variable            | Description                                                                                         |
+| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `opentodo.url`                | `OPENTODO_URL`                  | Your OpenTodo instance, e.g. `https://todo.example.com`.                                            |
+| `opentodo.token`              | `OPENTODO_API_TOKEN`            | API token with Read access.                                                                         |
+| `opentodo.ignoreProjects`     |                                 | Names of OpenTodo projects whose tasks aren't synced.                                               |
+| `opentodo.ignoreProjectIds`   | `OPENTODO_IGNORE_PROJECT_IDS`   | IDs of OpenTodo projects whose tasks aren't synced (comma-separated in the env var).                |
+| `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK` | Habitica daily or habit to score when a recurring task has no daily with the same name.             |
+| `opentodo.unmatchedHabitTask` | `OPENTODO_UNMATCHED_HABIT_TASK` | Habitica habit or daily to score when an OpenTodo habit has no habit or daily with the same name.   |
+| `opentodo.dailyGoal`          | `OPENTODO_DAILY_GOAL`           | How many completions in a day earn the daily goal task. `0` (the default) disables the check.       |
+| `opentodo.dailyGoalTaskName`  | `OPENTODO_DAILY_GOAL_TASK_NAME` | Habitica daily or habit to score when the daily goal is reached (default `"OpenTodo: Daily Goal"`). |
+| `opentodo.dryRun`             | `OPENTODO_DRY_RUN`              | `true` to log what would change in Habitica without changing it (see below).                        |
 
 To find a project's ID, list your projects:
 
@@ -90,11 +92,29 @@ the next sync.
   task, or you add a repeat rule or make it a subtask) has its Habitica todo
   deleted, without scoring it. It comes back if the task becomes a one-off
   again.
-- Not synced yet: subtasks.
+- **Subtasks** become checklist items on their top-level task's Habitica todo,
+  in OpenTodo's order (nested subtasks follow their parent), and are checked
+  off when completed. Completing a subtask doesn't score anything by itself.
+  The checklist mirrors OpenTodo, so items you add or check off in Habitica
+  are reset the next time that task's subtasks change.
 
 Each sync compares the current OpenTodo tasks with Habitica, so a missed run
 or webhook is caught up on the next one. The first sync doesn't score tasks
 completed before it ran.
+
+### Daily goal
+
+OpenTodo has no daily goal of its own, so one is configured here, mirroring
+Todoist's: set `opentodo.dailyGoal` to a number and create the matching
+Habitica task (a daily or habit named `OpenTodo: Daily Goal` by default,
+changeable with `opentodo.dailyGoalTaskName`). Once that many tasks were
+completed on the server's today — plain todos, subtasks, recurring
+occurrences and habit check-ins all count; skipped, sample, deleted and
+ignored-project tasks don't — the task is scored, at most once per day. The
+day follows your OpenTodo account's timezone. Completions are counted from
+the tasks the sync already loaded; the only extra request is the one that
+supplies the server's date. A failed score is retried on the next sync
+instead of failing it.
 
 ### Migrating from Todoist
 

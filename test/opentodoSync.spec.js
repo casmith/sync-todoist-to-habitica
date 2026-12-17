@@ -70,6 +70,11 @@ class FakeOpenTodo {
     this.tasks = [];
     this.projects = [];
     this.completionQueries = [];
+    // The day NOW falls on, in UTC.
+    this.day = {
+      today: new Date(NOW).toISOString().slice(0, 10),
+      timezone: "UTC",
+    };
   }
   async listTasks({ completedAfter } = {}) {
     if (completedAfter === undefined) return this.tasks;
@@ -83,6 +88,9 @@ class FakeOpenTodo {
   }
   async getTask(id) {
     return this.tasks.find((t) => t.id === id) || null;
+  }
+  async getHabits() {
+    return { habits: [], ...this.day };
   }
 }
 
@@ -355,6 +363,137 @@ describe("OpenTodoSync", function () {
       this.openTodo.tasks.push(task("a"));
       await this.run();
       expect(this.habitica.todos).to.have.length(4);
+    });
+  });
+
+  describe("subtasks", function () {
+    const items = (todo) =>
+      todo.checklist.map((i) => `${i.text}${i.completed ? " (done)" : ""}`);
+
+    it("adds subtasks as checklist items, in OpenTodo's order", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s2", { parent_id: "parent", title: "Second", position: 2 }),
+        task("s1", { parent_id: "parent", title: "First", position: 1 }),
+      );
+      const { summary } = await this.run();
+      const todo = this.todo("ot-parent");
+      expect(todo.checklist).to.deep.equal([
+        { id: "s1", text: "First", completed: false },
+        { id: "s2", text: "Second", completed: false },
+      ]);
+      expect(this.habitica.todos).to.have.length(1);
+      expect(summary.created).to.equal(1);
+    });
+
+    it("adds nested subtasks under their subtask", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "One", position: 1 }),
+        task("s2", { parent_id: "parent", title: "Two", position: 2 }),
+        task("s1a", { parent_id: "s1", title: "One A", position: 1 }),
+      );
+      await this.run();
+      expect(items(this.todo("ot-parent"))).to.deep.equal([
+        "One",
+        "One A",
+        "Two",
+      ]);
+    });
+
+    it("checks off completed subtasks and leaves out deleted and recurring ones", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("done", { parent_id: "parent", completed_at: NOW - HOUR }),
+        task("gone", { parent_id: "parent", deleted_at: NOW - HOUR }),
+        task("gone-child", { parent_id: "gone" }),
+        task("repeats", { parent_id: "parent", recurrence: "every day" }),
+        task("occurrence", { parent_id: "parent", series_id: "repeats" }),
+      );
+      await this.run();
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task done (done)"]);
+    });
+
+    it("updates the checklist when subtasks change, and only then", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "First" }),
+      );
+      await this.run();
+      sinon.spy(this.habitica, "updateTask");
+      const unchanged = await this.run();
+      expect(unchanged.summary.updated).to.equal(0);
+
+      this.openTodo.tasks[1].completed_at = NOW;
+      this.openTodo.tasks.push(
+        task("s2", { parent_id: "parent", title: "Second", position: 5 }),
+      );
+      const { summary } = await this.run();
+      expect(summary.updated).to.equal(1);
+      expect(items(this.todo("ot-parent"))).to.deep.equal([
+        "First (done)",
+        "Second",
+      ]);
+    });
+
+    it("resets checklist items changed in Habitica when the todo is updated", async function () {
+      this.habitica.addTodo({
+        alias: "ot-parent",
+        text: "Task parent",
+        priority: 0.1,
+        checklist: [
+          { id: "s1", text: "First", completed: true },
+          { id: "manual", text: "Added in Habitica", completed: false },
+        ],
+      });
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", title: "First" }),
+      );
+      await this.run();
+      expect(this.todo("ot-parent").checklist).to.deep.equal([
+        { id: "s1", text: "First", completed: false },
+      ]);
+    });
+
+    it("doesn't score anything when a subtask is completed", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent" }),
+      );
+      const first = await this.run();
+      this.openTodo.tasks[1].completed_at = NOW + 1;
+      this.now = NOW + HOUR;
+      sinon.spy(this.habitica, "scoreTask");
+      await this.run(first.state);
+      expect(this.habitica.scoreTask.called).to.be.false;
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task s1 (done)"]);
+    });
+
+    it("moves a task's todo into its new parent's checklist when it becomes a subtask", async function () {
+      this.openTodo.tasks.push(task("parent"), task("child"));
+      await this.run();
+      this.openTodo.tasks[1].parent_id = "parent";
+      await this.run();
+      expect(this.todo("ot-child")).to.be.undefined;
+      expect(items(this.todo("ot-parent"))).to.deep.equal(["Task child"]);
+    });
+
+    it("replaces the Todoist checklist of an adopted todo", async function () {
+      this.habitica.addTodo({
+        alias: "123",
+        text: "Task parent",
+        priority: 0.1,
+        checklist: [{ id: "x", text: "[456] Old subtask", completed: false }],
+      });
+      this.openTodo.tasks.push(
+        task("parent", { origin: { provider: "todoist", id: "123" } }),
+        task("s1", { parent_id: "parent", title: "Old subtask" }),
+      );
+      await this.run();
+      expect(this.todo("ot-parent").checklist).to.deep.equal([
+        { id: "s1", text: "Old subtask", completed: false },
+      ]);
     });
   });
 
@@ -693,6 +832,36 @@ describe("OpenTodoSync", function () {
       expect(result.summary.failed).to.equal(1);
     });
 
+    it("treats a 401 on scoring as already completed, records it and moves on", async function () {
+      this.habitica.dailies.push({ _id: "d1", type: "daily", text: "Stretch" });
+      this.openTodo.tasks.push(
+        task("s1", {
+          title: "Stretch",
+          series_id: "s",
+          completed_at: NOW - 60000,
+        }),
+      );
+      // Habitica rejects scoring a daily that is already completed today with a
+      // 401 ("sessionOutdated"); habitica.js surfaces it with the axios error
+      // attached as `cause`.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/d1/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      const result = await this.run({ lastCompletionCheck: NOW - HOUR });
+      // Not a failure: the completion is recorded and the window advances, so
+      // the same completion is not retried forever.
+      expect(result.summary.failed).to.equal(0);
+      expect(result.state.scoredCompletions).to.deep.equal([
+        `s1:${NOW - 60000}`,
+      ]);
+      expect(result.state.lastCompletionCheck).to.equal(NOW);
+      expect(this.habitica.dailies[0].scores).to.be.undefined;
+      expect(this.logger.infos.some((m) => m.includes("already completed"))).to
+        .be.true;
+    });
+
     it("forgets scored completions once they fall out of the window", async function () {
       const state = {
         lastCompletionCheck: NOW - HOUR,
@@ -705,6 +874,216 @@ describe("OpenTodoSync", function () {
       expect(result.state.scoredCompletions).to.deep.equal([
         `recent:${NOW - 30 * 60000}`,
       ]);
+    });
+  });
+
+  describe("daily goal", function () {
+    const TODAY = new Date(NOW).toISOString().slice(0, 10);
+    const YESTERDAY = new Date(NOW - 24 * HOUR).toISOString().slice(0, 10);
+    const done = (id, fields = {}) =>
+      task(id, { completed_at: NOW - 60000, ...fields });
+
+    beforeEach(function () {
+      this.habitica.dailies.push({
+        _id: "goal",
+        type: "daily",
+        text: "OpenTodo: Daily Goal",
+      });
+      this.scores = () =>
+        this.habitica.dailies.find((t) => t._id === "goal").scores;
+    });
+
+    it("scores the daily when the goal is reached", async function () {
+      this.openTodo.tasks.push(done("c1"), done("c2"), task("open"));
+      const { summary, state } = await this.run(undefined, { dailyGoal: 2 });
+      expect(this.scores()).to.deep.equal(["up"]);
+      expect(summary.dailyGoalScored).to.equal(1);
+      expect(state.lastDailyGoal).to.equal(TODAY);
+    });
+
+    it("scores a habit when no daily has the name", async function () {
+      this.habitica.dailies.length = 0;
+      this.habitica.habits.push({
+        _id: "goal",
+        type: "habit",
+        text: "OpenTodo: Daily Goal",
+      });
+      this.openTodo.tasks.push(done("c1"));
+      await this.run(undefined, { dailyGoal: 1 });
+      expect(this.habitica.habits[0].scores).to.deep.equal(["up"]);
+    });
+
+    it("prefers the daily over the habit", async function () {
+      this.habitica.habits.push({
+        _id: "goalh",
+        type: "habit",
+        text: "opentodo: daily goal",
+      });
+      this.openTodo.tasks.push(done("c1"));
+      await this.run(undefined, { dailyGoal: 1 });
+      expect(this.scores()).to.deep.equal(["up"]);
+      expect(this.habitica.habits[0].scores).to.be.undefined;
+    });
+
+    it("honours a custom task name", async function () {
+      this.habitica.dailies[0].text = "Goal!";
+      this.openTodo.tasks.push(done("c1"));
+      await this.run(undefined, { dailyGoal: 1, dailyGoalTaskName: "Goal!" });
+      expect(this.scores()).to.deep.equal(["up"]);
+    });
+
+    it("counts subtasks, occurrences and habit check-ins", async function () {
+      this.openTodo.tasks.push(
+        task("parent"),
+        task("s1", { parent_id: "parent", completed_at: NOW - 60000 }),
+        task("rep", { recurrence: "every day" }),
+        task("rep1", { series_id: "rep", completed_at: NOW - 60000 }),
+        task("h", { habit: true, recurrence: "every day" }),
+        task("h1", { series_id: "h", habit: true, completed_at: NOW - 60000 }),
+      );
+      const { summary } = await this.run(undefined, { dailyGoal: 3 });
+      expect(summary.dailyGoalScored).to.equal(1);
+    });
+
+    it("doesn't score below the goal", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { summary, state } = await this.run(undefined, { dailyGoal: 2 });
+      expect(this.scores()).to.be.undefined;
+      expect(summary.dailyGoalScored).to.equal(0);
+      expect(state.lastDailyGoal).to.be.undefined;
+    });
+
+    it("doesn't score twice on the same day", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { summary } = await this.run(
+        { lastDailyGoal: TODAY },
+        { dailyGoal: 1 },
+      );
+      expect(this.scores()).to.be.undefined;
+      expect(summary.dailyGoalScored).to.equal(0);
+    });
+
+    it("scores again on a later day", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { state } = await this.run(
+        { lastDailyGoal: YESTERDAY },
+        { dailyGoal: 1 },
+      );
+      expect(this.scores()).to.deep.equal(["up"]);
+      expect(state.lastDailyGoal).to.equal(TODAY);
+    });
+
+    it("does nothing when no goal is configured", async function () {
+      sinon.spy(this.openTodo, "getHabits");
+      this.openTodo.tasks.push(done("c1"), done("c2"));
+      const { summary } = await this.run();
+      expect(this.openTodo.getHabits.called).to.be.false;
+      expect(summary.dailyGoalScored).to.equal(0);
+    });
+
+    it("warns and leaves the day unrecorded when the task is missing", async function () {
+      this.habitica.dailies.length = 0;
+      this.openTodo.tasks.push(done("c1"));
+      const { summary, state } = await this.run(undefined, { dailyGoal: 1 });
+      expect(this.logger.warns.some((m) => m.includes("OpenTodo: Daily Goal")))
+        .to.be.true;
+      expect(summary.dailyGoalScored).to.equal(0);
+      expect(state.lastDailyGoal).to.be.undefined;
+    });
+
+    it("retries the next run when scoring fails", async function () {
+      sinon
+        .stub(this.habitica, "scoreTask")
+        .rejects(new Error("habitica down"));
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { dailyGoal: 1 });
+      expect(result.state.lastDailyGoal).to.be.undefined;
+      expect(result.summary).to.include({ dailyGoalScored: 0, failed: 1 });
+    });
+
+    it("counts the day as reached when Habitica says the goal is already completed", async function () {
+      // A 401 means the goal task is already completed on Habitica today,
+      // e.g. because the user completed it manually. The goal counts as
+      // reached, so the day is remembered instead of retried forever.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/goal/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { dailyGoal: 1 });
+      expect(result.state.lastDailyGoal).to.equal(TODAY);
+      expect(result.summary).to.include({ dailyGoalScored: 0, failed: 0 });
+    });
+
+    it("skips the check when the day context can't be fetched", async function () {
+      sinon.stub(this.openTodo, "getHabits").rejects(new Error("down"));
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { dailyGoal: 1 });
+      expect(result.state.lastDailyGoal).to.be.undefined;
+      expect(this.logger.errors.some((m) => m.includes("day context"))).to.be
+        .true;
+    });
+
+    it("excludes skipped, sample, deleted and ignored completions", async function () {
+      this.openTodo.projects.push(
+        { id: "shop", name: "Shopping" },
+        { id: "gone", name: "Gone", deleted_at: NOW },
+      );
+      this.openTodo.tasks.push(
+        done("c1", { skipped: true }),
+        done("c2", { sample: true }),
+        done("c3", { deleted_at: NOW }),
+        done("c4", { project_id: "shop" }),
+        done("c5", { project_id: "gone" }),
+      );
+      const { summary } = await this.run(undefined, {
+        dailyGoal: 1,
+        ignoreProjectIds: ["shop"],
+      });
+      expect(this.scores()).to.be.undefined;
+      expect(summary.dailyGoalScored).to.equal(0);
+    });
+
+    it("excludes completions of occurrences in an ignored project", async function () {
+      this.openTodo.projects.push({ id: "shop", name: "Shopping" });
+      this.openTodo.tasks.push(
+        task("rep", { recurrence: "every day", project_id: "shop" }),
+        task("rep1", { series_id: "rep", completed_at: NOW - 60000 }),
+      );
+      const { summary } = await this.run(undefined, {
+        dailyGoal: 1,
+        ignoreProjectIds: ["shop"],
+      });
+      expect(summary.dailyGoalScored).to.equal(0);
+    });
+
+    it("counts a completion that is today in the account's timezone", async function () {
+      this.openTodo.day = { today: TODAY, timezone: "America/New_York" };
+      // 2026-12-09 23:30 in New York, but already 2026-12-10 in UTC.
+      this.openTodo.tasks.push(
+        task("late", { completed_at: Date.UTC(2026, 11, 10, 4, 30) }),
+      );
+      const { summary } = await this.run(undefined, { dailyGoal: 1 });
+      expect(summary.dailyGoalScored).to.equal(1);
+    });
+
+    it("doesn't count a completion from an earlier day there", async function () {
+      this.openTodo.day = { today: TODAY, timezone: "America/New_York" };
+      this.openTodo.tasks.push(
+        // 2026-12-08 23:30 in New York, but still 2026-12-09 in UTC.
+        task("early", { completed_at: Date.UTC(2026, 11, 9, 4, 30) }),
+      );
+      const { summary } = await this.run(undefined, { dailyGoal: 1 });
+      expect(summary.dailyGoalScored).to.equal(0);
+    });
+
+    it("falls back to UTC when the timezone is invalid", async function () {
+      this.openTodo.day = { today: TODAY, timezone: "Mars/Olympus_Mons" };
+      this.openTodo.tasks.push(task("noon", { completed_at: NOW }));
+      const { summary } = await this.run(undefined, { dailyGoal: 1 });
+      expect(summary.dailyGoalScored).to.equal(1);
+      expect(this.logger.errors).to.be.empty;
     });
   });
 });

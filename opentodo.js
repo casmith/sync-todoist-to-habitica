@@ -82,4 +82,16 @@ module.exports = class OpenTodo {
     const data = await this._get("/projects", params);
     return data.projects || [];
   }
+
+  /** The habits endpoint also carries the server's date context:
+   * { habits, today, timezone, server_time }. A read-scope token suffices. */
+  async getHabits() {
+    const data = await this._get("/habits");
+    return {
+      habits: data.habits || [],
+      today: data.today,
+      timezone: data.timezone || "",
+      server_time: data.server_time,
+    };
+  }
 };

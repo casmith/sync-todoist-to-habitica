@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.5.0...todoist-habitica-v1.6.0) (2026-12-10)
+
+
+### Features
+
+* sync OpenTodo subtasks as Habitica checklist items ([#209](https://github.com/casmith/sync-todoist-to-habitica/issues/209)) ([a583c43](https://github.com/casmith/sync-todoist-to-habitica/commit/a583c436ad241c4c245efa03b24881063dac283c))
+
 ## [1.5.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.4.0...todoist-habitica-v1.5.0) (2026-12-10)
 
 

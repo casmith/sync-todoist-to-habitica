@@ -43,6 +43,7 @@ module.exports = class Sync {
       .then((config) => this.updateTasks(config))
       .then((config) => this.handleOrphanedTasks(config))
       .then((config) => this.checkDailyGoal(config))
+      .then((config) => this.checkWeeklyGoal(config))
       .then((config) => this.syncChecklistItems(config));
   }
 
@@ -394,6 +395,49 @@ module.exports = class Sync {
     return Promise.resolve(config);
   }
 
+  /**
+   * Checks whether this week's completions reached the configured weekly
+   * goal and, if so, scores the weekly goal task at most once per week.
+   *
+   * Todoist has no weekly goal of its own (unlike daily_goal), so the
+   * threshold comes from config; 0 (the default) disables the check. The
+   * count is the sum of total_completed over the days of the current
+   * Monday–Sunday week, taken from the sync response's days_items.
+   */
+  checkWeeklyGoal(config) {
+    const goal = this.config.weeklyGoal;
+    if (!goal) return Promise.resolve(config);
+    const stats = config.sync && config.sync.stats;
+    const daysItems = stats && stats["days_items"];
+    if (!daysItems || !daysItems.length) {
+      this.logger.info(
+        "Skipping weekly goal check (no stats in sync response)",
+      );
+      return Promise.resolve(config);
+    }
+    const weekStart = moment().startOf("isoWeek");
+    const weekId = weekStart.format("YYYY-MM-DD");
+    if (config.lastRun.lastWeeklyGoal === weekId) {
+      return Promise.resolve(config);
+    }
+    const weekEnd = weekStart.clone().add(7, "days");
+    const completed = daysItems
+      .filter((day) => {
+        const date = moment(day.date);
+        return !date.isBefore(weekStart, "d") && date.isBefore(weekEnd, "d");
+      })
+      .reduce((sum, day) => sum + (day.total_completed || 0), 0);
+    this.logger.info(
+      "Weekly goal: [" + goal + "] Completed: [" + completed + "]",
+    );
+    if (completed >= goal) {
+      return Promise.resolve(this.scoreWeeklyGoalTask(config, weekId)).then(
+        () => config,
+      );
+    }
+    return Promise.resolve(config);
+  }
+
   createHabiticaTask(todoistTask) {
     const todoistDate = todoistTask.due_date_utc;
     const dueDate = todoistDate && moment(todoistDate).format();
@@ -522,6 +566,16 @@ module.exports = class Sync {
         config.lastRun.lastDailyGoal = today;
       })
       .catch((e) => this.logger.error("Failed to score daily goal task", e));
+  }
+
+  scoreWeeklyGoalTask(config, weekId) {
+    const taskName = this.config.weeklyGoalTaskName || "Todoist: Weekly Goal";
+    return this.scoreTaskByName(config, taskName)
+      .then((task) => {
+        this.logger.info(`Weekly goal reached! Scored ${taskName}`, task._id);
+        config.lastRun.lastWeeklyGoal = weekId;
+      })
+      .catch((e) => this.logger.error("Failed to score weekly goal task", e));
   }
 
   scoreTaskByName(config, taskName) {

@@ -133,9 +133,23 @@ const loadConfig = (configDir, logger, env = process.env) => {
       parseNumber("OPENTODO_DAILY_GOAL", env.OPENTODO_DAILY_GOAL, 0);
     config.opentodo.dailyGoalTaskName =
       config.opentodo.dailyGoalTaskName || env.OPENTODO_DAILY_GOAL_TASK_NAME;
+    // Weekly goal, configured like the daily goal; 0 (the default) disables
+    // the check entirely.
+    config.opentodo.weeklyGoal =
+      config.opentodo.weeklyGoal ??
+      parseNumber("OPENTODO_WEEKLY_GOAL", env.OPENTODO_WEEKLY_GOAL, 0);
+    config.opentodo.weeklyGoalTaskName =
+      config.opentodo.weeklyGoalTaskName || env.OPENTODO_WEEKLY_GOAL_TASK_NAME;
   }
   config.dailyGoalTaskName =
     config.dailyGoalTaskName || env.DAILY_GOAL_TASK_NAME;
+  // Todoist's weekly goal has no API equivalent (unlike daily_goal), so it
+  // is configured here; 0 (the default) disables the check entirely.
+  config.weeklyGoal =
+    config.weeklyGoal ??
+    parseNumber("TODOIST_WEEKLY_GOAL", env.TODOIST_WEEKLY_GOAL, 0);
+  config.weeklyGoalTaskName =
+    config.weeklyGoalTaskName || env.WEEKLY_GOAL_TASK_NAME;
   config.habiticaOrphanAction =
     config.habiticaOrphanAction || env.HABITICA_ORPHAN_ACTION;
   config.habiticaLegacyOrphanAction =

@@ -59,6 +59,9 @@ const sameChecklist = (a = [], b = []) =>
  * - With a daily goal configured, once that many tasks were completed on the
  *   server's "today" (in the account's timezone), the configured Habitica
  *   task is scored — at most once per day, like Todoist's daily goal.
+ * - With a weekly goal configured, once that many tasks were completed during
+ *   the current calendar week (Monday–Sunday, in the account's timezone), the
+ *   configured Habitica task is scored — at most once per week.
  *
  * Not synced: start-guide samples.
  */
@@ -80,6 +83,9 @@ module.exports = class OpenTodoSync {
     this.dailyGoal = Number(options.dailyGoal) || 0;
     this.dailyGoalTaskName =
       options.dailyGoalTaskName || "OpenTodo: Daily Goal";
+    this.weeklyGoal = Number(options.weeklyGoal) || 0;
+    this.weeklyGoalTaskName =
+      options.weeklyGoalTaskName || "OpenTodo: Weekly Goal";
     this.now = options.now || Date.now;
   }
 
@@ -129,6 +135,7 @@ module.exports = class OpenTodoSync {
         dailiesScored: 0,
         habitsScored: 0,
         dailyGoalScored: 0,
+        weeklyGoalScored: 0,
         failed: 0,
       },
     };
@@ -150,6 +157,7 @@ module.exports = class OpenTodoSync {
     await this._syncClosedTasks(openTasks, run);
     const completionsOk = await this._syncCompletions(completions, run);
     const lastDailyGoal = await this._checkDailyGoal(tasks, run, state);
+    const lastWeeklyGoal = await this._checkWeeklyGoal(tasks, run, state);
 
     // Only move the completion window forward when every completion was
     // handled, so a failed one is retried next run.
@@ -166,6 +174,9 @@ module.exports = class OpenTodoSync {
     };
     if (lastDailyGoal) {
       newState.lastDailyGoal = lastDailyGoal;
+    }
+    if (lastWeeklyGoal) {
+      newState.lastWeeklyGoal = lastWeeklyGoal;
     }
 
     this.logger.info(
@@ -604,11 +615,11 @@ module.exports = class OpenTodoSync {
       return state.lastDailyGoal;
     }
 
-    const count = this._countCompletionsToday(
+    const count = this._countCompletions(
       tasks,
       run,
-      today,
       context.timezone,
+      (day) => day === today,
     );
     this.logger.info(
       `OpenTodo daily goal: ${count} of ${this.dailyGoal} completions on ${today}`,
@@ -647,11 +658,97 @@ module.exports = class OpenTodoSync {
     return scored ? today : state.lastDailyGoal;
   }
 
-  // Counts completions whose timestamp falls on `today` in the account's
-  // timezone. Plain todos, subtasks, recurring occurrences and habit
-  // check-ins all count; skipped, sample, deleted and ignored tasks don't.
-  // An occurrence may not carry its series' project, so check both.
-  _countCompletionsToday(tasks, run, today, timezone) {
+  // Like the daily goal, but for a calendar week (Monday–Sunday, in the
+  // account's timezone): once at least `weeklyGoal` tasks were completed
+  // during the week, score the configured Habitica task — at most once per
+  // week. Failures are logged, never abort the sync, and the week is only
+  // recorded once the task was scored, so a failed run retries on the next
+  // one. Returns the week to remember in state (its Monday's date), or the
+  // previous value when nothing was scored.
+  async _checkWeeklyGoal(tasks, run, state) {
+    if (!(this.weeklyGoal > 0)) return state.lastWeeklyGoal;
+
+    let context;
+    try {
+      context = await this.openTodo.getHabits();
+    } catch (err) {
+      this.logger.error("Failed to fetch the OpenTodo day context:", err);
+      return state.lastWeeklyGoal;
+    }
+    const today = context.today;
+    if (!today) {
+      this.logger.warn(
+        "OpenTodo weekly goal: the server did not report today's date",
+      );
+      return state.lastWeeklyGoal;
+    }
+
+    const { weekStart, weekEnd } = this._weekRange(today);
+    const count = this._countCompletions(
+      tasks,
+      run,
+      context.timezone,
+      (day) => day >= weekStart && day <= weekEnd,
+    );
+    this.logger.info(
+      `OpenTodo weekly goal: ${count} of ${this.weeklyGoal} completions between ${weekStart} and ${weekEnd}`,
+    );
+    if (count < this.weeklyGoal) return state.lastWeeklyGoal;
+    // Both sides are YYYY-MM-DD, so a string compare orders the weeks.
+    if (state.lastWeeklyGoal && weekStart <= state.lastWeeklyGoal) {
+      return state.lastWeeklyGoal;
+    }
+
+    const match =
+      findByTitle(run.dailies, this.weeklyGoalTaskName) ||
+      findByTitle(run.habits, this.weeklyGoalTaskName);
+    if (!match) {
+      this.logger.warn(
+        `OpenTodo weekly goal reached but no Habitica task is called "${this.weeklyGoalTaskName}"`,
+      );
+      return state.lastWeeklyGoal;
+    }
+
+    const scored = await this._attempt(
+      `score the weekly goal "${this.weeklyGoalTaskName}"`,
+      async () => {
+        this.logger.info(
+          `Scoring Habitica weekly goal (${count} OpenTodo completions between ${weekStart} and ${weekEnd}): ${match.text}`,
+        );
+        // A 401 means the goal task is already completed on Habitica today,
+        // which counts as reached — _scoreTask records that instead of
+        // throwing, so the week is remembered and not retried forever.
+        if (await this._scoreTask(match)) {
+          run.summary.weeklyGoalScored++;
+        }
+      },
+      run,
+    );
+    return scored ? weekStart : state.lastWeeklyGoal;
+  }
+
+  // The Monday and Sunday (both YYYY-MM-DD) of the calendar week containing
+  // `today` (YYYY-MM-DD), computed with UTC date arithmetic so the account's
+  // timezone never enters the picture.
+  _weekRange(today) {
+    const date = new Date(`${today}T00:00:00Z`);
+    const day = date.getUTCDay(); // 0 = Sunday
+    const monday = new Date(date);
+    monday.setUTCDate(date.getUTCDate() + (day === 0 ? -6 : 1 - day));
+    const sunday = new Date(monday);
+    sunday.setUTCDate(monday.getUTCDate() + 6);
+    return {
+      weekStart: monday.toISOString().slice(0, 10),
+      weekEnd: sunday.toISOString().slice(0, 10),
+    };
+  }
+
+  // Counts completions whose timestamp falls on a day matching `dayPredicate`
+  // in the account's timezone. Plain todos, subtasks, recurring occurrences
+  // and habit check-ins all count; skipped, sample, deleted and ignored
+  // tasks don't. An occurrence may not carry its series' project, so check
+  // both.
+  _countCompletions(tasks, run, timezone, dayPredicate) {
     const formatter = this._dayFormatter(timezone);
     let count = 0;
     for (const task of tasks) {
@@ -666,7 +763,7 @@ module.exports = class OpenTodoSync {
       ) {
         continue;
       }
-      if (formatter.format(new Date(task.completed_at)) === today) count++;
+      if (dayPredicate(formatter.format(new Date(task.completed_at)))) count++;
     }
     return count;
   }

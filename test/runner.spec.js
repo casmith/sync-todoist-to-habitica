@@ -95,6 +95,15 @@ describe("runner", function () {
       expect(this.config.habiticaTasks).to.be.undefined;
     });
 
+    it("passes the weekly goal config to Sync", async function () {
+      this.config.weeklyGoal = 5;
+      this.config.weeklyGoalTaskName = "Weekly!";
+      await this.makeRunner()();
+      const sync = this.syncStub.firstCall.thisValue;
+      expect(sync.config.weeklyGoal).to.equal(5);
+      expect(sync.config.weeklyGoalTaskName).to.equal("Weekly!");
+    });
+
     it("keeps the previous sync token when the sync fails", async function () {
       fs.writeFileSync(this.lastRunFile, JSON.stringify({ syncToken: "old" }));
       this.syncStub.rejects(new Error("todoist is down"));
@@ -130,6 +139,8 @@ describe("runner", function () {
       this.config.opentodo.ignoreProjectIds = ["7"];
       this.config.opentodo.unmatchedDailyTask = "Fallback";
       this.config.opentodo.unmatchedHabitTask = "Habit fallback";
+      this.config.opentodo.weeklyGoal = 5;
+      this.config.opentodo.weeklyGoalTaskName = "Weekly!";
       fs.writeFileSync(
         this.lastRunFile,
         JSON.stringify({ opentodo: { lastCompletionCheck: 5 } }),
@@ -144,6 +155,8 @@ describe("runner", function () {
       expect(sync.ignoreProjectIds).to.deep.equal(["7"]);
       expect(sync.unmatchedDailyTask).to.equal("Fallback");
       expect(sync.unmatchedHabitTask).to.equal("Habit fallback");
+      expect(sync.weeklyGoal).to.equal(5);
+      expect(sync.weeklyGoalTaskName).to.equal("Weekly!");
     });
 
     it("runs Todoist, then OpenTodo, and saves both", async function () {

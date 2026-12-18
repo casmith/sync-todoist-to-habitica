@@ -117,6 +117,8 @@ describe("config", function () {
           dryRun: false,
           dailyGoal: 0,
           dailyGoalTaskName: undefined,
+          weeklyGoal: 0,
+          weeklyGoalTaskName: undefined,
         });
       });
 
@@ -153,10 +155,14 @@ describe("config", function () {
           OPENTODO_DRY_RUN: "true",
           OPENTODO_UNMATCHED_DAILY_TASK: "Fallback",
           OPENTODO_UNMATCHED_HABIT_TASK: "Habit fallback",
+          OPENTODO_WEEKLY_GOAL: "5",
+          OPENTODO_WEEKLY_GOAL_TASK_NAME: "Weekly!",
         });
         expect(config.opentodo.unmatchedHabitTask).to.equal("Habit fallback");
         expect(config.opentodo.dryRun).to.be.true;
         expect(config.opentodo.unmatchedDailyTask).to.equal("Fallback");
+        expect(config.opentodo.weeklyGoal).to.equal(5);
+        expect(config.opentodo.weeklyGoalTaskName).to.equal("Weekly!");
       });
 
       it("reads ignored project IDs from a comma-separated list", function () {
@@ -230,11 +236,15 @@ describe("config", function () {
         ...ENV_CREDENTIALS,
         TODOIST_UNMATCHED_DAILY_TASK: "Unmatched",
         DAILY_GOAL_TASK_NAME: "Goal",
+        TODOIST_WEEKLY_GOAL: "10",
+        WEEKLY_GOAL_TASK_NAME: "Weekly!",
         HABITICA_ORPHAN_ACTION: "score",
         HABITICA_LEGACY_ORPHAN_ACTION: "delete",
       });
       expect(config.todoist.unmatchedDailyTask).to.equal("Unmatched");
       expect(config.dailyGoalTaskName).to.equal("Goal");
+      expect(config.weeklyGoal).to.equal(10);
+      expect(config.weeklyGoalTaskName).to.equal("Weekly!");
       expect(config.habiticaOrphanAction).to.equal("score");
       expect(config.habiticaLegacyOrphanAction).to.equal("delete");
     });

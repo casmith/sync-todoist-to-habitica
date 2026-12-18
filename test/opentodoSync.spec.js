@@ -1086,4 +1086,150 @@ describe("OpenTodoSync", function () {
       expect(this.logger.errors).to.be.empty;
     });
   });
+
+  describe("weekly goal", function () {
+    // NOW is Wednesday 2026-12-09, so the week runs Mon 12-07 to Sun 12-13.
+    const WEEK_START = "2026-12-07";
+    const LAST_WEEK_START = "2026-11-30";
+    const done = (id, fields = {}) =>
+      task(id, { completed_at: NOW - 60000, ...fields });
+
+    beforeEach(function () {
+      this.habitica.dailies.push({
+        _id: "wgoal",
+        type: "daily",
+        text: "OpenTodo: Weekly Goal",
+      });
+      this.scores = () =>
+        this.habitica.dailies.find((t) => t._id === "wgoal").scores;
+    });
+
+    it("scores the weekly goal when the week's completions reach it", async function () {
+      this.openTodo.tasks.push(done("c1"), done("c2"), task("open"));
+      const { summary, state } = await this.run(undefined, { weeklyGoal: 2 });
+      expect(this.scores()).to.deep.equal(["up"]);
+      expect(summary.weeklyGoalScored).to.equal(1);
+      expect(state.lastWeeklyGoal).to.equal(WEEK_START);
+    });
+
+    it("scores a habit when no daily has the name", async function () {
+      this.habitica.dailies.length = 0;
+      this.habitica.habits.push({
+        _id: "wgoal",
+        type: "habit",
+        text: "OpenTodo: Weekly Goal",
+      });
+      this.openTodo.tasks.push(done("c1"));
+      await this.run(undefined, { weeklyGoal: 1 });
+      expect(this.habitica.habits[0].scores).to.deep.equal(["up"]);
+    });
+
+    it("honours a custom task name", async function () {
+      this.habitica.dailies[0].text = "Goal!";
+      this.openTodo.tasks.push(done("c1"));
+      await this.run(undefined, { weeklyGoal: 1, weeklyGoalTaskName: "Goal!" });
+      expect(this.scores()).to.deep.equal(["up"]);
+    });
+
+    it("doesn't score below the goal", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { summary, state } = await this.run(undefined, { weeklyGoal: 2 });
+      expect(this.scores()).to.be.undefined;
+      expect(summary.weeklyGoalScored).to.equal(0);
+      expect(state.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("doesn't score twice in the same week", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { summary } = await this.run(
+        { lastWeeklyGoal: WEEK_START },
+        { weeklyGoal: 1 },
+      );
+      expect(this.scores()).to.be.undefined;
+      expect(summary.weeklyGoalScored).to.equal(0);
+    });
+
+    it("scores again in a later week", async function () {
+      this.openTodo.tasks.push(done("c1"));
+      const { state } = await this.run(
+        { lastWeeklyGoal: LAST_WEEK_START },
+        { weeklyGoal: 1 },
+      );
+      expect(this.scores()).to.deep.equal(["up"]);
+      expect(state.lastWeeklyGoal).to.equal(WEEK_START);
+    });
+
+    it("doesn't count completions from the previous week", async function () {
+      // Sunday 2026-12-06 belongs to the week starting 2026-11-30.
+      this.openTodo.tasks.push(
+        task("sun", { completed_at: Date.UTC(2026, 11, 6, 12, 0, 0) }),
+      );
+      const { summary, state } = await this.run(undefined, { weeklyGoal: 1 });
+      expect(this.scores()).to.be.undefined;
+      expect(summary.weeklyGoalScored).to.equal(0);
+      expect(state.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("counts completions across the whole week, Sunday included", async function () {
+      this.openTodo.day = { today: "2026-12-13", timezone: "UTC" };
+      this.openTodo.tasks.push(
+        task("mon", { completed_at: Date.UTC(2026, 11, 7, 9, 0, 0) }),
+        done("wed"),
+      );
+      const { summary } = await this.run(undefined, { weeklyGoal: 2 });
+      expect(summary.weeklyGoalScored).to.equal(1);
+    });
+
+    it("does nothing when no goal is configured", async function () {
+      sinon.spy(this.openTodo, "getHabits");
+      this.openTodo.tasks.push(done("c1"), done("c2"));
+      const { summary } = await this.run();
+      expect(this.openTodo.getHabits.called).to.be.false;
+      expect(summary.weeklyGoalScored).to.equal(0);
+    });
+
+    it("warns and leaves the week unrecorded when the task is missing", async function () {
+      this.habitica.dailies.length = 0;
+      this.openTodo.tasks.push(done("c1"));
+      const { summary, state } = await this.run(undefined, { weeklyGoal: 1 });
+      expect(this.logger.warns.some((m) => m.includes("OpenTodo: Weekly Goal")))
+        .to.be.true;
+      expect(summary.weeklyGoalScored).to.equal(0);
+      expect(state.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("retries the next run when scoring fails", async function () {
+      sinon
+        .stub(this.habitica, "scoreTask")
+        .rejects(new Error("habitica down"));
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { weeklyGoal: 1 });
+      expect(result.state.lastWeeklyGoal).to.be.undefined;
+      expect(result.summary).to.include({ weeklyGoalScored: 0, failed: 1 });
+    });
+
+    it("counts the week as reached when Habitica says the goal is already completed", async function () {
+      // A 401 means the goal task is already completed on Habitica today,
+      // e.g. because the user completed it manually. The goal counts as
+      // reached, so the week is remembered instead of retried forever.
+      sinon.stub(this.habitica, "scoreTask").rejects(
+        new Error("POST /tasks/wgoal/score/up failed: 401 Unauthorized", {
+          cause: { response: { status: 401 } },
+        }),
+      );
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { weeklyGoal: 1 });
+      expect(result.state.lastWeeklyGoal).to.equal(WEEK_START);
+      expect(result.summary).to.include({ weeklyGoalScored: 0, failed: 0 });
+    });
+
+    it("skips the check when the day context can't be fetched", async function () {
+      sinon.stub(this.openTodo, "getHabits").rejects(new Error("down"));
+      this.openTodo.tasks.push(done("c1"));
+      const result = await this.run(undefined, { weeklyGoal: 1 });
+      expect(result.state.lastWeeklyGoal).to.be.undefined;
+      expect(this.logger.errors.some((m) => m.includes("day context"))).to.be
+        .true;
+    });
+  });
 });

@@ -88,6 +88,23 @@ function syncDataFor(goal, completed, items) {
   };
 }
 
+// Sync data whose stats cover the current Monday–Sunday week: each entry is
+// [day offset from Monday, total_completed]. The daily goal is set high so
+// the daily-goal check never fires in these tests.
+function syncDataForWeek(days) {
+  const weekStart = moment().startOf("isoWeek");
+  return {
+    items: [],
+    user: { daily_goal: 100 },
+    stats: {
+      days_items: days.map(([dayOffset, completed]) => ({
+        date: weekStart.clone().add(dayOffset, "days").format("YYYY-MM-DD"),
+        total_completed: completed,
+      })),
+    },
+  };
+}
+
 describe("sync", function () {
   beforeEach(function () {
     const Todoist = require("../todoist");
@@ -145,6 +162,161 @@ describe("sync", function () {
     const newTasks = await this.habitica.listTasks();
     const task = newTasks.find((t) => t.text == "Todoist: Daily Goal");
     expect(task.checked).to.equal(true);
+  });
+
+  describe("weekly goal", function () {
+    const weekId = () => moment().startOf("isoWeek").format("YYYY-MM-DD");
+
+    beforeEach(function () {
+      this.habitica.dailies.push({
+        _id: uuidv4(),
+        text: "Todoist: Weekly Goal",
+        checklist: [],
+      });
+      this.weeklyTask = () =>
+        this.habitica.dailies.find((t) => t.text === "Todoist: Weekly Goal");
+    });
+
+    function stubSync(days) {
+      sinon
+        .stub(this.todoist, "sync")
+        .returns(Promise.resolve(syncDataForWeek(days)));
+      sinon.stub(this.todoist, "listTasks").returns(Promise.resolve([]));
+    }
+
+    it("scores the weekly task when the week's completions reach the goal", async function () {
+      this.sync.config.weeklyGoal = 5;
+      stubSync.call(this, [
+        [0, 2],
+        [2, 3],
+      ]);
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.equal(true);
+      expect(lastRun.lastWeeklyGoal).to.equal(weekId());
+    });
+
+    it("doesn't score below the goal", async function () {
+      this.sync.config.weeklyGoal = 5;
+      stubSync.call(this, [
+        [0, 2],
+        [2, 2],
+      ]);
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.be.undefined;
+      expect(lastRun.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("doesn't count completions from other weeks", async function () {
+      this.sync.config.weeklyGoal = 5;
+      // Offset -1 is last Sunday, offset 7 is next Monday.
+      stubSync.call(this, [
+        [-1, 10],
+        [0, 2],
+        [7, 10],
+      ]);
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.be.undefined;
+      expect(lastRun.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("doesn't score twice in the same week", async function () {
+      this.sync.config.weeklyGoal = 1;
+      stubSync.call(this, [[0, 3]]);
+
+      const lastRun = { lastWeeklyGoal: weekId() };
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.be.undefined;
+    });
+
+    it("scores again in a later week", async function () {
+      this.sync.config.weeklyGoal = 1;
+      stubSync.call(this, [[0, 3]]);
+
+      const lastRun = {
+        lastWeeklyGoal: moment()
+          .startOf("isoWeek")
+          .subtract(7, "days")
+          .format("YYYY-MM-DD"),
+      };
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.equal(true);
+      expect(lastRun.lastWeeklyGoal).to.equal(weekId());
+    });
+
+    it("does nothing when no goal is configured", async function () {
+      stubSync.call(this, [[0, 10]]);
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.be.undefined;
+      expect(lastRun.lastWeeklyGoal).to.be.undefined;
+    });
+
+    it("honours a custom task name", async function () {
+      this.sync.config.weeklyGoal = 1;
+      this.sync.config.weeklyGoalTaskName = "Goal!";
+      this.habitica.dailies.push({
+        _id: uuidv4(),
+        text: "Goal!",
+        checklist: [],
+      });
+      stubSync.call(this, [[0, 3]]);
+
+      await this.sync.sync({});
+      const goalTask = this.habitica.dailies.find((t) => t.text === "Goal!");
+      expect(goalTask.checked).to.equal(true);
+      expect(this.weeklyTask().checked).to.be.undefined;
+    });
+
+    it("scores a habit when no daily has the name", async function () {
+      this.sync.config.weeklyGoal = 1;
+      this.habitica.dailies.length = 0;
+      this.habitica.tasks.push({
+        _id: uuidv4(),
+        text: "Todoist: Weekly Goal",
+        checklist: [],
+      });
+      stubSync.call(this, [[0, 3]]);
+
+      await this.sync.sync({});
+      const habit = this.habitica.tasks.find(
+        (t) => t.text === "Todoist: Weekly Goal",
+      );
+      expect(habit.checked).to.equal(true);
+    });
+
+    it("logs an error and leaves the week unrecorded when scoring fails", async function () {
+      this.sync.config.weeklyGoal = 1;
+      sinon
+        .stub(this.habitica, "scoreTask")
+        .rejects(new Error("habitica down"));
+      stubSync.call(this, [[0, 3]]);
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(lastRun.lastWeeklyGoal).to.be.undefined;
+      expect(this.logger.errors.some((m) => m.includes("weekly goal"))).to.be
+        .true;
+    });
+
+    it("skips the check when the sync response has no stats", async function () {
+      this.sync.config.weeklyGoal = 1;
+      const tasks = syncDataForWeek([]);
+      delete tasks.stats;
+      sinon.stub(this.todoist, "sync").returns(Promise.resolve(tasks));
+      sinon.stub(this.todoist, "listTasks").returns(Promise.resolve([]));
+
+      const lastRun = {};
+      await this.sync.sync(lastRun);
+      expect(this.weeklyTask().checked).to.be.undefined;
+      expect(lastRun.lastWeeklyGoal).to.be.undefined;
+    });
   });
 
   it("deletes a task from habitica when it is deleted from todoist", async function () {

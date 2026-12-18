@@ -49,17 +49,19 @@ the sync never writes to OpenTodo.
 }
 ```
 
-| `config.json`                 | Environment variable            | Description                                                                                         |
-| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `opentodo.url`                | `OPENTODO_URL`                  | Your OpenTodo instance, e.g. `https://todo.example.com`.                                            |
-| `opentodo.token`              | `OPENTODO_API_TOKEN`            | API token with Read access.                                                                         |
-| `opentodo.ignoreProjects`     |                                 | Names of OpenTodo projects whose tasks aren't synced.                                               |
-| `opentodo.ignoreProjectIds`   | `OPENTODO_IGNORE_PROJECT_IDS`   | IDs of OpenTodo projects whose tasks aren't synced (comma-separated in the env var).                |
-| `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK` | Habitica daily or habit to score when a recurring task has no daily with the same name.             |
-| `opentodo.unmatchedHabitTask` | `OPENTODO_UNMATCHED_HABIT_TASK` | Habitica habit or daily to score when an OpenTodo habit has no habit or daily with the same name.   |
-| `opentodo.dailyGoal`          | `OPENTODO_DAILY_GOAL`           | How many completions in a day earn the daily goal task. `0` (the default) disables the check.       |
-| `opentodo.dailyGoalTaskName`  | `OPENTODO_DAILY_GOAL_TASK_NAME` | Habitica daily or habit to score when the daily goal is reached (default `"OpenTodo: Daily Goal"`). |
-| `opentodo.dryRun`             | `OPENTODO_DRY_RUN`              | `true` to log what would change in Habitica without changing it (see below).                        |
+| `config.json`                 | Environment variable             | Description                                                                                           |
+| ----------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `opentodo.url`                | `OPENTODO_URL`                   | Your OpenTodo instance, e.g. `https://todo.example.com`.                                              |
+| `opentodo.token`              | `OPENTODO_API_TOKEN`             | API token with Read access.                                                                           |
+| `opentodo.ignoreProjects`     |                                  | Names of OpenTodo projects whose tasks aren't synced.                                                 |
+| `opentodo.ignoreProjectIds`   | `OPENTODO_IGNORE_PROJECT_IDS`    | IDs of OpenTodo projects whose tasks aren't synced (comma-separated in the env var).                  |
+| `opentodo.unmatchedDailyTask` | `OPENTODO_UNMATCHED_DAILY_TASK`  | Habitica daily or habit to score when a recurring task has no daily with the same name.               |
+| `opentodo.unmatchedHabitTask` | `OPENTODO_UNMATCHED_HABIT_TASK`  | Habitica habit or daily to score when an OpenTodo habit has no habit or daily with the same name.     |
+| `opentodo.dailyGoal`          | `OPENTODO_DAILY_GOAL`            | How many completions in a day earn the daily goal task. `0` (the default) disables the check.         |
+| `opentodo.dailyGoalTaskName`  | `OPENTODO_DAILY_GOAL_TASK_NAME`  | Habitica daily or habit to score when the daily goal is reached (default `"OpenTodo: Daily Goal"`).   |
+| `opentodo.weeklyGoal`         | `OPENTODO_WEEKLY_GOAL`           | How many completions in a week earn the weekly goal task. `0` (the default) disables the check.       |
+| `opentodo.weeklyGoalTaskName` | `OPENTODO_WEEKLY_GOAL_TASK_NAME` | Habitica daily or habit to score when the weekly goal is reached (default `"OpenTodo: Weekly Goal"`). |
+| `opentodo.dryRun`             | `OPENTODO_DRY_RUN`               | `true` to log what would change in Habitica without changing it (see below).                          |
 
 To find a project's ID, list your projects:
 
@@ -142,6 +144,30 @@ Every adoption is logged. Suggested cutover:
 Each sync only touches the Habitica tasks it created: Todoist's aliases are
 Todoist IDs, and OpenTodo's start with `ot-`. Habitica tasks you created by
 hand are left alone.
+
+## Weekly goal
+
+Neither source has a weekly goal of its own — Todoist's daily goal is set in
+Todoist itself, and OpenTodo has no goal at all — so weekly goals are
+configured here. Set a threshold and create the matching Habitica task (a
+daily or habit); once that many tasks were completed during the current
+calendar week (Monday–Sunday, in the account's timezone), the task is
+scored — at most once per week. A failed score is logged and retried on the
+next sync instead of failing it.
+
+- **Todoist**: set `weeklyGoal` in `config.json` or `TODOIST_WEEKLY_GOAL`;
+  `0` (the default) disables the check. The task is looked up by name —
+  `Todoist: Weekly Goal` by default, changeable with `weeklyGoalTaskName` or
+  `WEEKLY_GOAL_TASK_NAME` — among your dailies first, then habits. Completions
+  are counted from the stats in the sync response, which report days in your
+  Todoist account's timezone.
+- **OpenTodo**: set `opentodo.weeklyGoal` in `config.json` or
+  `OPENTODO_WEEKLY_GOAL`; `0` (the default) disables the check. The task is
+  looked up by title, ignoring case — `OpenTodo: Weekly Goal` by default,
+  changeable with `opentodo.weeklyGoalTaskName` or
+  `OPENTODO_WEEKLY_GOAL_TASK_NAME` — among your dailies first, then habits.
+  Completions are counted the same way as in the [daily
+  goal](#daily-goal), and the week follows your OpenTodo account's timezone.
 
 ## Daemon mode
 

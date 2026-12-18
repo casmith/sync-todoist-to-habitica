@@ -84,6 +84,8 @@ const createSyncRunner = ({
         unmatchedHabitTask: options.unmatchedHabitTask,
         dailyGoal: options.dailyGoal,
         dailyGoalTaskName: options.dailyGoalTaskName,
+        weeklyGoal: options.weeklyGoal,
+        weeklyGoalTaskName: options.weeklyGoalTaskName,
       },
     );
     const { state, summary } = await sync.sync(lastRun.opentodo || {});

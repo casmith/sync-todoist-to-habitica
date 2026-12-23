@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.7.0...todoist-habitica-v1.8.0) (2026-12-18)
+
+
+### Features
+
+* add weekly goal scoring for Todoist and OpenTodo ([#217](https://github.com/casmith/sync-todoist-to-habitica/issues/217)) ([50fa87b](https://github.com/casmith/sync-todoist-to-habitica/commit/50fa87bead5b7a4ed79135145e7e27f3137ea58e))
+
 ## [1.7.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.6.0...todoist-habitica-v1.7.0) (2026-12-17)
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.1](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.8.0...todoist-habitica-v1.8.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** bump axios from 1.21.0 to 1.22.0 ([#220](https://github.com/casmith/sync-todoist-to-habitica/issues/220)) ([8fff2e9](https://github.com/casmith/sync-todoist-to-habitica/commit/8fff2e98450833b3914f553c2e0e33ba53c2b748))
+* **deps:** bump uuid from 14.0.2 to 14.0.3 ([#221](https://github.com/casmith/sync-todoist-to-habitica/issues/221)) ([f3bbf97](https://github.com/casmith/sync-todoist-to-habitica/commit/f3bbf97b67856870d01d7ce0ecaaa0ee98f33371))
+* use relative URLs consistently in Todoist client ([#224](https://github.com/casmith/sync-todoist-to-habitica/issues/224)) ([2407870](https://github.com/casmith/sync-todoist-to-habitica/commit/240787086eb485bdb0bb1bea1fb30432f2ac3d12))
+
 ## [1.8.0](https://github.com/casmith/sync-todoist-to-habitica/compare/todoist-habitica-v1.7.0...todoist-habitica-v1.8.0) (2026-12-18)
 
 

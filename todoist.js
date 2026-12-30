@@ -1,6 +1,5 @@
 "use strict";
 
-const baseUrl = "https://api.todoist.com/api/v1";
 const axios = require("axios");
 
 // Fail requests that get no response instead of hanging the sync forever.
@@ -39,9 +38,12 @@ module.exports = class Todoist {
     const headers = {
       Authorization: "Bearer " + apiToken,
     };
-    const baseURL = "https://api.todoist.com";
     return new Todoist(
-      axios.create({ baseURL: baseUrl, headers, timeout: REQUEST_TIMEOUT_MS }),
+      axios.create({
+        baseURL: "https://api.todoist.com/api/v1",
+        headers,
+        timeout: REQUEST_TIMEOUT_MS,
+      }),
       logger,
     );
   }
@@ -53,7 +55,7 @@ module.exports = class Todoist {
   }
 
   deleteTask(id) {
-    return this.axios.delete(`${baseUrl}/tasks/${id}`).catch((err) => {
+    return this.axios.delete(`/tasks/${id}`).catch((err) => {
       throw this._requestError(err);
     });
   }
@@ -66,7 +68,7 @@ module.exports = class Todoist {
 
   getTask(taskId) {
     return this.axios
-      .get(`${baseUrl}/tasks/${taskId}`)
+      .get(`/tasks/${taskId}`)
       .then((r) => r.data)
       .catch((err) => {
         throw this._requestError(err);
@@ -79,7 +81,7 @@ module.exports = class Todoist {
 
   listProjects() {
     return this.axios
-      .get(`${baseUrl}/projects`)
+      .get("/projects")
       .then((r) => r.data.results)
       .catch((err) => {
         throw this._requestError(err);
@@ -92,7 +94,7 @@ module.exports = class Todoist {
     try {
       do {
         const params = cursor ? { cursor } : {};
-        const r = await this.axios.get(`${baseUrl}/tasks`, { params });
+        const r = await this.axios.get("/tasks", { params });
         all.push(...(r.data.results || []));
         cursor = r.data.next_cursor || null;
       } while (cursor);
@@ -104,11 +106,10 @@ module.exports = class Todoist {
   }
 
   sync(token) {
-    const url = "https://api.todoist.com/api/v1/sync";
     this.logger.info("Sync Token:", token);
     return this.axios
       .post(
-        url,
+        "/sync",
         new URLSearchParams({
           resource_types: '["all"]',
           sync_token: token,

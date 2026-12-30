@@ -48,7 +48,7 @@ describe("todoist", function () {
 
   describe("listProjects()", function () {
     it("unwraps the paginated results array from the v1 API", function () {
-      this.axios.onGet("https://api.todoist.com/api/v1/projects").reply(200, {
+      this.axios.onGet("/projects").reply(200, {
         results: [
           { id: "1", name: "Inbox" },
           { id: "2", name: "Work" },
@@ -64,7 +64,7 @@ describe("todoist", function () {
 
   describe("listTasks()", function () {
     it("returns results from a single page when next_cursor is null", function () {
-      this.axios.onGet("https://api.todoist.com/api/v1/tasks").reply(200, {
+      this.axios.onGet("/tasks").reply(200, {
         results: [{ id: "1" }, { id: "2" }],
         next_cursor: null,
       });
@@ -76,12 +76,12 @@ describe("todoist", function () {
 
     it("follows next_cursor across multiple pages", function () {
       this.axios
-        .onGet("https://api.todoist.com/api/v1/tasks")
+        .onGet("/tasks")
         .replyOnce(200, {
           results: [{ id: "1" }, { id: "2" }],
           next_cursor: "abc",
         })
-        .onGet("https://api.todoist.com/api/v1/tasks")
+        .onGet("/tasks")
         .replyOnce(200, {
           results: [{ id: "3" }],
           next_cursor: null,
@@ -94,12 +94,12 @@ describe("todoist", function () {
 
     it("propagates errors mid-pagination so callers do not see partial data", function () {
       this.axios
-        .onGet("https://api.todoist.com/api/v1/tasks")
+        .onGet("/tasks")
         .replyOnce(200, {
           results: [{ id: "1" }],
           next_cursor: "abc",
         })
-        .onGet("https://api.todoist.com/api/v1/tasks")
+        .onGet("/tasks")
         .replyOnce(500, { error: "boom" });
       return this.todoist.listTasks().then(
         () => {
@@ -109,6 +109,44 @@ describe("todoist", function () {
           expect(err).to.be.an("error");
           expect(err.statusCode).to.equal(500);
         },
+      );
+    });
+  });
+
+  describe("URL handling", function () {
+    it("uses relative paths for deleteTask()", function () {
+      this.axios.onDelete("/tasks/42").reply(204);
+      return this.todoist.deleteTask("42").then((response) => {
+        expect(response.status).to.equal(204);
+      });
+    });
+
+    it("uses relative paths for getTask()", function () {
+      this.axios.onGet("/tasks/42").reply(200, { id: "42" });
+      return this.todoist.getTask("42").then((task) => {
+        expect(task.id).to.equal("42");
+      });
+    });
+
+    it("uses relative paths for sync()", function () {
+      let seenUrl = null;
+      this.axios.onPost("/sync").reply((config) => {
+        seenUrl = config.url;
+        return [200, { sync_token: "new" }];
+      });
+      return this.todoist.sync("old").then((data) => {
+        expect(seenUrl).to.equal("/sync");
+        expect(data.sync_token).to.equal("new");
+      });
+    });
+
+    it("configures the API base URL in from()", function () {
+      const todoist = this.todoist.constructor.from("token");
+      expect(todoist.axios.defaults.baseURL).to.equal(
+        "https://api.todoist.com/api/v1",
+      );
+      expect(todoist.axios.defaults.headers.Authorization).to.equal(
+        "Bearer token",
       );
     });
   });

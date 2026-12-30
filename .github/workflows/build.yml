@@ -50,7 +50,8 @@ jobs:
       - uses: codecov/codecov-action@v2
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
+          # Fork PRs have no access to secrets, so the upload may be rejected
+          fail_ci_if_error: ${{ !github.event.pull_request.head.repo.fork }}
       - name: Set up QEMU
         id: qemu
         uses: docker/setup-qemu-action@v1
@@ -62,6 +63,7 @@ jobs:
         uses: docker/setup-buildx-action@v1
 
       - name: Login to DockerHub
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         uses: docker/login-action@v1
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -92,6 +94,7 @@ jobs:
         id: docker_build
         uses: docker/build-push-action@v2
         with:
-          push: true
+          # Fork PRs only verify that the image builds
+          push: ${{ !github.event.pull_request.head.repo.fork }}
           tags: ${{ steps.get_tags.outputs.tags }}
           platforms: linux/amd64,linux/arm64
